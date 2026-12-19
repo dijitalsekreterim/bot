@@ -7,7 +7,8 @@ const { log, validSignature, sendText, extractMessages } = require("./src/whatsa
 
 const PORT = process.env.PORT || 3000;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || "";
-const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN || "";
+// Yapıştırırken gelen boşluk, satır sonu ve tırnakları temizle
+const WHATSAPP_TOKEN = (process.env.WHATSAPP_TOKEN || "").trim().replace(/^["']|["']$/g, "").trim();
 const APP_SECRET = process.env.APP_SECRET || "";
 const DEMO_PHONE_NUMBER_ID = process.env.DEMO_PHONE_NUMBER_ID || "";
 
@@ -81,4 +82,28 @@ const server = http.createServer((req, res) => {
   send(res, 404, "Not found");
 });
 
-server.listen(PORT, () => log(`Bot ${PORT} portunda çalışıyor`));
+// Açılışta token'ı Meta'ya sorarak kontrol et; token'ın kendisi kayda yazılmaz
+async function checkToken() {
+  if (!WHATSAPP_TOKEN) return log("UYARI: WHATSAPP_TOKEN girilmemiş");
+  const hint = `uzunluk ${WHATSAPP_TOKEN.length}, başı ${WHATSAPP_TOKEN.slice(0, 4)}…`;
+  try {
+    const r = await fetch(`https://graph.facebook.com/v25.0/debug_token?input_token=${encodeURIComponent(WHATSAPP_TOKEN)}&access_token=${encodeURIComponent(WHATSAPP_TOKEN)}`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    const j = await r.json();
+    const d = j.data || {};
+    if (d.is_valid) {
+      const exp = d.expires_at ? new Date(d.expires_at * 1000).toISOString() : "süresiz";
+      log(`Token geçerli (${hint}), uygulama ${d.app_id}, bitiş ${exp}`);
+    } else {
+      log(`UYARI: Token geçersiz (${hint}):`, (d.error && d.error.message) || (j.error && j.error.message) || "bilinmiyor");
+    }
+  } catch (e) {
+    log(`Token kontrol edilemedi (${hint}):`, e.message);
+  }
+}
+
+server.listen(PORT, () => {
+  log(`Bot ${PORT} portunda çalışıyor`);
+  checkToken();
+});
