@@ -40,6 +40,8 @@ const FLASH = {
   sifre: "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.",
 };
 
+const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok"]);
+
 // ---- Doğrulama yardımcıları
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max + 1);
@@ -249,7 +251,7 @@ function createPanel(db, opts = {}) {
     const business = pdb.getBusiness(db, session.business_id);
     if (!business) return r.send(500, views.messagePage("Hata", "Bu hesaba bağlı işletme bulunamadı."));
     const m = url.searchParams.get("m");
-    const ctx = { business, csrf: session.csrf, flash: m && FLASH[m] ? { type: "ok", text: FLASH[m] } : null };
+    const ctx = { business, csrf: session.csrf, flash: m && FLASH[m] ? { type: FLASH_WARN.has(m) ? "err" : "ok", text: FLASH[m] } : null };
     const bid = business.id;
     let mm;
 
