@@ -153,3 +153,14 @@ test("telefon numarasına 'to', kullanıcı kimliğine 'recipient' ile gönderil
   assert.equal(p2.to, undefined);
   assert.equal(p2.text.body, "selam");
 });
+
+test("TEST_RECIPIENT_MAP ile kullanıcı kimliği telefona çevrilir", () => {
+  process.env.TEST_RECIPIENT_MAP = "TR.1433=905301112233, TR.9=abc";
+  try {
+    assert.equal(textPayload("TR.1433", "x").to, "905301112233");
+    assert.equal(textPayload("TR.1433", "x").recipient, undefined);
+    assert.equal(textPayload("TR.9", "x").recipient, "TR.9"); // geçersiz eşleme yok sayılır
+  } finally {
+    delete process.env.TEST_RECIPIENT_MAP;
+  }
+});

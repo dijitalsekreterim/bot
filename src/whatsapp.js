@@ -22,9 +22,27 @@ function isUserId(id) {
   return !/^\d+$/.test(String(id || ""));
 }
 
+// Test numarası sadece izinli listedeki telefon numaralarına yazabilir; Meta ise müşteriyi bazen
+// sadece kullanıcı kimliğiyle (TR.123...) gönderir. TEST_RECIPIENT_MAP ile kimlik -> telefon eşlenir.
+// Örnek: TEST_RECIPIENT_MAP="TR.1433048279895260=905301234567,TR.999=905551112233"
+function recipientMap() {
+  const out = {};
+  for (const pair of (process.env.TEST_RECIPIENT_MAP || "").split(",")) {
+    const [id, phone] = pair.split("=").map((x) => (x || "").trim());
+    if (id && /^\d+$/.test(phone || "")) out[id] = phone;
+  }
+  return out;
+}
+
+function target(to) {
+  const mapped = recipientMap()[to];
+  if (mapped) return { to: mapped };
+  return isUserId(to) ? { recipient: to } : { to };
+}
+
 function textPayload(to, text) {
-  const target = isUserId(to) ? { recipient: to } : { to };
-  return { messaging_product: "whatsapp", ...target, type: "text", text: { body: text } };
+  const t = target(to);
+  return { messaging_product: "whatsapp", ...t, type: "text", text: { body: text } };
 }
 
 async function sendText(token, phoneNumberId, to, text) {
