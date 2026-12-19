@@ -120,3 +120,24 @@ test("aynı mesaj kimliği iki kez işlenmez", () => {
   assert.equal(db_.markMessageProcessed(db, "wamid.X", NOW), true);
   assert.equal(db_.markMessageProcessed(db, "wamid.X", NOW), false);
 });
+
+const { extractMessages } = require("../src/whatsapp");
+const wrap = (value) => ({ entry: [{ changes: [{ value: { metadata: { phone_number_id: "1" }, ...value } }] }] });
+
+test("gönderen 'from' alanından okunur", () => {
+  const [m] = extractMessages(wrap({ contacts: [{ wa_id: "905301", profile: { name: "Ali" } }], messages: [{ id: "a", from: "905301", type: "text", text: { body: "menü" } }] }));
+  assert.equal(m.from, "905301");
+  assert.equal(m.name, "Ali");
+});
+
+test("'from' yoksa gönderen kişi listesinden alınır", () => {
+  const [m] = extractMessages(wrap({ contacts: [{ wa_id: "905302", profile: { name: "Ayşe" } }], messages: [{ id: "b", type: "text", text: { body: "menü" } }] }));
+  assert.equal(m.from, "905302");
+  assert.equal(m.name, "Ayşe");
+});
+
+test("telefon yoksa kullanıcı kimliği kullanılır", () => {
+  const [m] = extractMessages(wrap({ contacts: [{ user_id: "TR.123" }], messages: [{ id: "c", from_user_id: "TR.123", type: "text", text: { body: "menü" } }] }));
+  assert.equal(m.from, "TR.123");
+  assert.match(m.debugShape, /from_user_id/);
+});

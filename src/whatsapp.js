@@ -40,8 +40,11 @@ function extractMessages(payload) {
     for (const change of entry.changes || []) {
       const v = change.value || {};
       const phoneNumberId = v.metadata && v.metadata.phone_number_id;
-      const names = {};
-      for (const c of v.contacts || []) names[c.wa_id] = c.profile && c.profile.name;
+      const contacts = v.contacts || [];
+      const nameOf = (id) => {
+        const c = contacts.find((x) => x.wa_id === id || x.user_id === id);
+        return (c && c.profile && c.profile.name) || null;
+      };
       for (const m of v.messages || []) {
         let text = null;
         if (m.type === "text") text = m.text && m.text.body;
@@ -49,7 +52,12 @@ function extractMessages(payload) {
           const i = m.interactive || {};
           text = (i.button_reply && i.button_reply.title) || (i.list_reply && i.list_reply.title) || null;
         } else if (m.type === "button") text = m.button && m.button.text;
-        out.push({ id: m.id, phoneNumberId, from: m.from, name: names[m.from] || null, type: m.type, text });
+        // Gönderen: yeni API sürümlerinde "from" boş gelebilir; kişi listesine ve kullanıcı kimliğine de bak.
+        const only = contacts.length === 1 ? contacts[0] : null;
+        const from = m.from || (only && only.wa_id) || m.from_user_id || (only && only.user_id) || null;
+        // Sadece alan adları (değerler değil): biçim değişirse kayıtlarda görebilmek için
+        const debugShape = `mesaj[${Object.keys(m).join(",")}] kişiler[${contacts.map((c) => Object.keys(c).join("+")).join(";")}]`;
+        out.push({ id: m.id, phoneNumberId, from, name: nameOf(from) || (only && only.profile && only.profile.name) || null, type: m.type, text, debugShape });
       }
     }
   }

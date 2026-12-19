@@ -24,11 +24,15 @@ async function processWebhook(payload) {
     const now = Date.now();
     if (!db_.markMessageProcessed(db, m.id, now)) continue; // tekrar gelen mesaj
     const business = m.phoneNumberId && db_.getBusinessByPhoneNumberId(db, m.phoneNumberId);
+    if (!m.from) {
+      log("Gönderen bulunamadı, mesaj atlandı. Alanlar:", m.debugShape || "");
+      continue;
+    }
     if (!business) {
       log("Kayıtlı olmayan numaraya mesaj geldi:", m.phoneNumberId);
       continue;
     }
-    log(`[${business.name}] Gelen:`, m.from, "->", m.text || `[${m.type}]`);
+    log(`[${business.name}] Gelen:`, m.from, "->", m.text || `[${m.type}]`, m.debugShape);
     const replies = m.text
       ? handleMessage(db, { business, phone: m.from, name: m.name, text: m.text, nowMs: now })
       : ['Şimdilik sadece yazılı mesajları anlayabiliyorum. Başlamak için "menü" yazın.'];
