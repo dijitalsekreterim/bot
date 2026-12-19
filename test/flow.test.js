@@ -141,3 +141,15 @@ test("telefon yoksa kullanıcı kimliği kullanılır", () => {
   assert.equal(m.from, "TR.123");
   assert.match(m.debugShape, /from_user_id/);
 });
+
+const { textPayload } = require("../src/whatsapp");
+
+test("telefon numarasına 'to', kullanıcı kimliğine 'recipient' ile gönderilir", () => {
+  const p1 = textPayload("905301234567", "selam");
+  assert.equal(p1.to, "905301234567");
+  assert.equal(p1.recipient, undefined);
+  const p2 = textPayload("TR.1433048279895260", "selam");
+  assert.equal(p2.recipient, "TR.1433048279895260");
+  assert.equal(p2.to, undefined);
+  assert.equal(p2.text.body, "selam");
+});

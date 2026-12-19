@@ -16,13 +16,24 @@ function validSignature(rawBody, header, appSecret) {
   return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected));
 }
 
+// Telefon numarası sadece rakamdır. "TR.1433..." gibi kimlikler kullanıcı adı sisteminin
+// kullanıcı kimliğidir (BSUID); Meta'ya "to" yerine "recipient" alanıyla gönderilir.
+function isUserId(id) {
+  return !/^\d+$/.test(String(id || ""));
+}
+
+function textPayload(to, text) {
+  const target = isUserId(to) ? { recipient: to } : { to };
+  return { messaging_product: "whatsapp", ...target, type: "text", text: { body: text } };
+}
+
 async function sendText(token, phoneNumberId, to, text) {
   const url = `https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`;
   try {
     const r = await fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body: text } }),
+      body: JSON.stringify(textPayload(to, text)),
       signal: AbortSignal.timeout(15000),
     });
     if (!r.ok) log("Mesaj gönderilemedi:", r.status, await r.text());
@@ -64,4 +75,4 @@ function extractMessages(payload) {
   return out;
 }
 
-module.exports = { log, validSignature, sendText, extractMessages };
+module.exports = { log, validSignature, sendText, extractMessages, textPayload };
