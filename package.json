@@ -1,13 +1,14 @@
 {
   "name": "dijitalsekreterim-bot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Dijital Sekreterim WhatsApp webhook botu",
+  "description": "Dijital Sekreterim WhatsApp randevu botu",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   }
 }

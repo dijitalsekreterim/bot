@@ -1,0 +1,122 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const db_ = require("../src/db");
+const { handleMessage } = require("../src/flow");
+const { freeSlotsForDay } = require("../src/slots");
+const { localToMs, startOfLocalDay, fmtTime, localParts } = require("../src/time");
+
+// Pazartesi 21 Aralık 2026, 08:00 İstanbul
+const NOW = localToMs(2026, 12, 21, "08:00");
+const PNID = "123456";
+
+function setup() {
+  const db = db_.openDb(":memory:");
+  db_.seedDemoBusiness(db, PNID);
+  const business = db_.getBusinessByPhoneNumberId(db, PNID);
+  const say = (text, phone = "905551112233", nowMs = NOW) =>
+    handleMessage(db, { business, phone, name: "Ali", text, nowMs }).join("\n---\n");
+  return { db, business, say };
+}
+
+test("saat dönüşümü İstanbul'a göre doğru", () => {
+  assert.equal(fmtTime(NOW), "08:00");
+  assert.equal(localParts(NOW).weekday, 1);
+  assert.equal(fmtTime(startOfLocalDay(NOW)), "00:00");
+});
+
+test("ilk mesajda menü gelir", () => {
+  const { say } = setup();
+  const r = say("Merhaba");
+  assert.match(r, /Randevu al/);
+  assert.match(r, /Demo Kuaför/);
+});
+
+test("baştan sona randevu alma", () => {
+  const { db, business, say } = setup();
+  say("merhaba");
+  assert.match(say("1"), /Saç kesimi \(30 dk, 300 TL\)/);
+  const days = say("1");
+  assert.match(days, /1\. 21 Ara Pzt/);
+  const times = say("1");
+  // en erken: 08:00 + 60 dk = 09:00, açılış 09:00
+  assert.match(times, /1\. 09:00/);
+  assert.match(times, /2\. 09:30/);
+  assert.match(say("2"), /Randevu özeti/);
+  assert.match(say("1"), /Randevunuz oluşturuldu/);
+
+  const appts = db_.getUpcomingForCustomer(db, business.id, "905551112233", NOW);
+  assert.equal(appts.length, 1);
+  assert.equal(fmtTime(appts[0].start_ms), "09:30");
+});
+
+test("dolu saat başkasına gösterilmez ve çakışma engellenir", () => {
+  const { db, business, say } = setup();
+  for (const m of ["1", "1", "1", "1", "1"]) say(m); // Ali 09:00 alır
+  const service = db_.getServices(db, business.id)[0];
+  const slots = freeSlotsForDay(db, business, service, startOfLocalDay(NOW), NOW).map(fmtTime);
+  assert.ok(!slots.includes("09:00"));
+  assert.ok(slots.includes("09:30"));
+
+  // 90 dk'lık boya 08:30'da başlayamaz, 09:00'ı da kapsayan hiçbir saat olmamalı
+  const boya = db_.getServices(db, business.id)[2];
+  const boyaSlots = freeSlotsForDay(db, business, boya, startOfLocalDay(NOW), NOW).map(fmtTime);
+  assert.equal(boyaSlots[0], "09:30");
+
+  // doğrudan çakışan kayıt reddedilir
+  const id = db_.bookAppointment(db, {
+    businessId: business.id, serviceId: service.id, phone: "905550000000", name: "Veli",
+    startMs: localToMs(2026, 12, 21, "09:15"), endMs: localToMs(2026, 12, 21, "09:45"), nowMs: NOW,
+  });
+  assert.equal(id, null);
+});
+
+test("iki kişi aynı saati seçerse ikincisine 'az önce doldu' denir", () => {
+  const { say } = setup();
+  const A = "905551111111", B = "905552222222";
+  for (const m of ["1", "1", "1", "1"]) { say(m, A); say(m, B); } // ikisi de 09:00 özetinde
+  assert.match(say("1", A), /oluşturuldu/);
+  assert.match(say("1", B), /az önce doldu/);
+});
+
+test("pazar günü kapalı, gün listesinde yok", () => {
+  const { say } = setup();
+  say("1");
+  const days = say("1");
+  assert.doesNotMatch(days, /Paz\b/);
+  assert.match(days, /Cmt/);
+});
+
+test("randevularım ve iptal", () => {
+  const { say } = setup();
+  for (const m of ["1", "1", "1", "1", "1"]) say(m);
+  assert.match(say("2"), /21 Aralık Pazartesi 09:00 - Saç kesimi/);
+  assert.match(say("3"), /Hangi randevuyu iptal/);
+  assert.match(say("1"), /iptal edilsin mi/);
+  assert.match(say("1"), /iptal edildi/);
+  assert.match(say("2"), /Yaklaşan randevunuz yok/);
+});
+
+test("geçersiz cevap ve menüye dönüş", () => {
+  const { say } = setup();
+  say("1");
+  assert.match(say("9"), /Lütfen listeden bir numara/);
+  assert.match(say("menü"), /Randevu al/);
+});
+
+test("30 dk sessizlikten sonra oturum sıfırlanır", () => {
+  const { say } = setup();
+  say("1");
+  assert.match(say("1", undefined, NOW + 31 * 60000), /Hangi hizmet|Randevu al/);
+});
+
+test("müşteri başına aktif randevu sınırı", () => {
+  const { say } = setup();
+  for (let i = 0; i < 3; i++) for (const m of ["1", "1", "1", "1", "1"]) say(m);
+  assert.match(say("1"), /daha fazla alınamıyor/);
+});
+
+test("aynı mesaj kimliği iki kez işlenmez", () => {
+  const { db } = setup();
+  assert.equal(db_.markMessageProcessed(db, "wamid.X", NOW), true);
+  assert.equal(db_.markMessageProcessed(db, "wamid.X", NOW), false);
+});
