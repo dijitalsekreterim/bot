@@ -1,6 +1,13 @@
 // Dijital Sekreterim - WhatsApp randevu botu
 // Gizli bilgiler koda yazılmaz; Coolify'da "Environment Variables" olarak girilir.
 const http = require("http");
+const crypto = require("crypto");
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
 const db_ = require("./src/db");
 const { handleMessage } = require("./src/flow");
 const { log, validSignature, sendText, sendTemplate, extractMessages } = require("./src/whatsapp");
@@ -66,7 +73,7 @@ const server = http.createServer((req, res) => {
     const ok =
       url.searchParams.get("hub.mode") === "subscribe" &&
       VERIFY_TOKEN &&
-      url.searchParams.get("hub.verify_token") === VERIFY_TOKEN;
+      safeEqual(url.searchParams.get("hub.verify_token") || "", VERIFY_TOKEN);
     log(ok ? "Webhook doğrulandı" : "Webhook doğrulama reddedildi");
     return ok ? send(res, 200, url.searchParams.get("hub.challenge") || "") : send(res, 403, "Forbidden");
   }

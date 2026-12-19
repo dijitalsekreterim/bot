@@ -8,7 +8,8 @@ function log(...args) {
 }
 
 function validSignature(rawBody, header, appSecret) {
-  if (!appSecret) return true; // anahtar girilmediyse kontrol atlanır (sadece test için)
+  // Anahtar yoksa istek reddedilir; sadece yerel denemede ALLOW_UNSIGNED_WEBHOOKS=1 ile atlanabilir
+  if (!appSecret) return process.env.ALLOW_UNSIGNED_WEBHOOKS === "1";
   if (!header || !header.startsWith("sha256=")) return false;
   const expected = crypto.createHmac("sha256", appSecret).update(rawBody).digest("hex");
   const got = header.slice(7);

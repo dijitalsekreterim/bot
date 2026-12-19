@@ -187,3 +187,12 @@ test("telefonla açılan randevu, kimlik öğrenilince aynı müşteriye taşın
   assert.equal(afterKey, before);
   assert.equal(db_.getCustomerPhone(db, business.id, "TR.55"), "905301");
 });
+
+test("APP_SECRET yoksa imzasız webhook reddedilir", () => {
+  const { validSignature } = require("../src/whatsapp");
+  delete process.env.ALLOW_UNSIGNED_WEBHOOKS;
+  assert.equal(validSignature(Buffer.from("{}"), undefined, ""), false);
+  const crypto = require("crypto");
+  const sig = "sha256=" + crypto.createHmac("sha256", "s").update("{}").digest("hex");
+  assert.equal(validSignature(Buffer.from("{}"), sig, "s"), true);
+});
