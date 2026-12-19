@@ -1,0 +1,557 @@
+// İşletme sahibi paneli: /panel altındaki tüm istekler buradan geçer.
+// Ek paket yok: node:http istek/yanıt nesneleri, node:sqlite ve node:crypto.
+const crypto = require("crypto");
+const db_ = require("../db");
+const pdb = require("./db");
+const auth = require("./auth");
+const views = require("./views");
+const { freeSlotsForDay } = require("../slots");
+const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
+
+const DEFAULT_BASE_URL = "https://api.dijitalsekreterim.com.tr";
+const SESSION_MS = 30 * DAY_MS;
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_BODY = 64 * 1024;
+const SESSION_COOKIE = "ds_panel";
+const PRE_COOKIE = "ds_panel_pre"; // giriş formu için CSRF (oturum açılmadan önce)
+
+const SECURITY_HEADERS = {
+  "Content-Security-Policy":
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "same-origin",
+  "X-Frame-Options": "DENY",
+  "Cache-Control": "no-store",
+};
+
+const FLASH = {
+  kurulum: "Hesabınız oluşturuldu. Hoş geldiniz!",
+  iptal: "Randevu iptal edildi.",
+  iptal_bildirildi: "Randevu iptal edildi ve müşteriye WhatsApp ile bildirildi.",
+  iptal_bildirilemedi:
+    "Randevu iptal edildi ancak WhatsApp bildirimi gönderilemedi (müşteri son 24 saatte yazmamış olabilir). Müşteriyi arayarak haber verebilirsiniz.",
+  iptal_yok: "Bu randevu bulunamadı ya da artık iptal edilemiyor.",
+  eklendi: "Randevu eklendi.",
+  hizmet_eklendi: "Hizmet eklendi.",
+  hizmet_guncellendi: "Hizmet güncellendi.",
+  hizmet_durum: "Hizmet durumu güncellendi.",
+  saatler: "Çalışma saatleri kaydedildi.",
+  ayarlar: "Ayarlar kaydedildi.",
+  sifre: "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.",
+};
+
+// ---- Doğrulama yardımcıları
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max + 1);
+function intIn(v, min, max) {
+  const s = String(v ?? "").trim();
+  if (!/^\d{1,6}$/.test(s)) return null;
+  const n = Number(s);
+  return n >= min && n <= max ? n : null;
+}
+function parseDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ""));
+  if (!m) return null;
+  const [y, mo, d] = [+m[1], +m[2], +m[3]];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return { y, mo, d };
+}
+const isoDate = (ms) => {
+  const p = localParts(ms);
+  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+};
+const validEmail = (e) => e.length <= 120 && /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(e);
+
+// Türkiye numaraları: 05xx..., 5xx..., +90..., 0090... -> 905xx... ; diğerleri ülke koduyla 10-15 hane
+function normalizePhone(input) {
+  let d = String(input || "").replace(/[\s()\-.]/g, "");
+  if (!d) return { phone: null };
+  if (d.startsWith("+")) d = d.slice(1);
+  else if (d.startsWith("00")) d = d.slice(2);
+  if (!/^\d+$/.test(d)) return { error: "Telefon numarası sadece rakamlardan oluşmalı." };
+  if (d.length === 11 && d.startsWith("0")) d = "9" + d;
+  else if (d.length === 10 && d.startsWith("5")) d = "90" + d;
+  if (d.length < 10 || d.length > 15) return { error: "Telefon numarası geçersiz. Örnek: 0532 123 45 67" };
+  return { phone: d };
+}
+
+function validateService(body) {
+  const values = {
+    name: clean(body.name, 60),
+    duration_min: String(body.duration_min ?? "").trim(),
+    price_text: clean(body.price_text, 40),
+    sort: String(body.sort ?? "").trim() || "0",
+  };
+  if (!values.name) return { values, error: "Hizmet adı boş olamaz." };
+  if (values.name.length > 60) return { values, error: "Hizmet adı en fazla 60 karakter olabilir." };
+  const duration = intIn(values.duration_min, 5, 480);
+  if (duration == null) return { values, error: "Süre 5 ile 480 dakika arasında bir tam sayı olmalı." };
+  if (values.price_text.length > 40) return { values, error: "Fiyat en fazla 40 karakter olabilir." };
+  const sort = intIn(values.sort, 0, 999);
+  if (sort == null) return { values, error: "Sıra 0 ile 999 arasında bir tam sayı olmalı." };
+  return { values, service: { name: values.name, duration_min: duration, price_text: values.price_text || null, sort } };
+}
+
+function hoursToForm(hours) {
+  const form = {};
+  for (let d = 0; d < 7; d++) {
+    const r = (hours && hours[String(d)]) || [];
+    form[d] = { closed: r.length === 0, a1: r[0] ? r[0][0] : "", b1: r[0] ? r[0][1] : "", a2: r[1] ? r[1][0] : "", b2: r[1] ? r[1][1] : "" };
+  }
+  return form;
+}
+
+// Formdan {"0":[], "1":[["09:00","18:00"]], ...} üretir; hata varsa ilk hatayı döndürür
+function parseHoursForm(body) {
+  const form = {};
+  const hours = {};
+  let error = null;
+  for (let d = 0; d < 7; d++) {
+    const f = {
+      closed: body[`closed_${d}`] === "1",
+      a1: String(body[`a1_${d}`] || "").trim().slice(0, 5),
+      b1: String(body[`b1_${d}`] || "").trim().slice(0, 5),
+      a2: String(body[`a2_${d}`] || "").trim().slice(0, 5),
+      b2: String(body[`b2_${d}`] || "").trim().slice(0, 5),
+    };
+    form[d] = f;
+    if (error) continue;
+    const day = views.GUNLER[d];
+    if (f.closed) { hours[String(d)] = []; continue; }
+    if (!f.a1 || !f.b1) { error = `${day}: açılış ve kapanış saatini girin ya da "Kapalı" seçin.`; continue; }
+    if (!HHMM.test(f.a1) || !HHMM.test(f.b1)) { error = `${day}: saatler SS:DD biçiminde olmalı (ör. 09:00).`; continue; }
+    if (f.a1 >= f.b1) { error = `${day}: kapanış saati açılıştan sonra olmalı.`; continue; }
+    const ranges = [[f.a1, f.b1]];
+    if (f.a2 || f.b2) {
+      if (!f.a2 || !f.b2) { error = `${day}: ikinci aralığın iki saatini de girin ya da ikisini de boş bırakın.`; continue; }
+      if (!HHMM.test(f.a2) || !HHMM.test(f.b2)) { error = `${day}: saatler SS:DD biçiminde olmalı (ör. 13:00).`; continue; }
+      if (f.a2 >= f.b2) { error = `${day}: ikinci aralığın bitişi başlangıçtan sonra olmalı.`; continue; }
+      if (f.a2 < f.b1) { error = `${day}: ikinci aralık birinci aralık bittikten sonra başlamalı.`; continue; }
+      ranges.push([f.a2, f.b2]);
+    }
+    hours[String(d)] = ranges;
+  }
+  return { form, hours: error ? null : hours, error };
+}
+
+function withinHours(business, startMs, endMs) {
+  const p = localParts(startMs);
+  const ranges = business.hours[String(p.weekday)] || [];
+  return ranges.some(([open, close]) => {
+    const o = localToMs(p.year, p.month, p.day, open);
+    const c = localToMs(p.year, p.month, p.day, close);
+    return startMs >= o && endMs <= c;
+  });
+}
+
+// Bildirim hedefi: bilinen telefon, yoksa WhatsApp kimliği; elle eklenmiş telefonsuz kayıtlarda yok
+function notifyTarget(appt) {
+  if (appt.known_phone) return appt.known_phone;
+  if (String(appt.customer_phone).startsWith("elle:")) return null;
+  return appt.customer_phone;
+}
+
+function normalizeBase(v) {
+  return (String(v || "").trim() || DEFAULT_BASE_URL).replace(/\/+$/, "").replace(/\/panel$/, "");
+}
+
+class HttpError extends Error {
+  constructor(status, msg) { super(msg); this.status = status; }
+}
+
+function readForm(req) {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers["content-length"] || 0) > MAX_BODY) return reject(new HttpError(413, "İstek çok büyük."));
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    req.on("data", (c) => {
+      if (done) return;
+      size += c.length;
+      if (size > MAX_BODY) { done = true; reject(new HttpError(413, "İstek çok büyük.")); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      if (done) return;
+      done = true;
+      const type = String(req.headers["content-type"] || "");
+      const out = Object.create(null);
+      if (type.startsWith("application/x-www-form-urlencoded")) {
+        for (const [k, v] of new URLSearchParams(Buffer.concat(chunks).toString("utf8"))) if (!(k in out)) out[k] = v;
+      }
+      resolve(out);
+    });
+    req.on("error", (e) => { if (!done) { done = true; reject(e); } });
+  });
+}
+
+function createPanel(db, opts = {}) {
+  const now = opts.now || Date.now;
+  const log = opts.log || (() => {});
+  const sendText = opts.sendText || null; // (phoneNumberId, to, body) => Promise<boolean>
+  const base = normalizeBase(opts.baseUrl !== undefined ? opts.baseUrl : process.env.PANEL_BASE_URL);
+  const secure = !base.startsWith("http://"); // yerel denemede (http://localhost) Secure bayrağı konmaz
+
+  pdb.migrate(db);
+  const setupToken = pdb.issueSetupToken(db, now());
+  if (setupToken) log(`Panel kurulum bağlantısı: ${base}/panel/kurulum?t=${setupToken}`);
+
+  const emailLimiter = auth.createLimiter({ max: 5, windowMs: 15 * 60 * 1000 });
+  const ipLimiter = auth.createLimiter({ max: 5, windowMs: 15 * 60 * 1000 });
+
+  const sessionCookie = (id) => auth.cookie(SESSION_COOKIE, id, { maxAgeSec: SESSION_MS / 1000, secure });
+  const clearCookie = (name) => auth.cookie(name, "", { maxAgeSec: 0, secure });
+
+  async function handle(req, res) {
+    const setCookies = [];
+    const send = (status, body, headers = {}) => {
+      if (res.headersSent) return;
+      const h = { ...SECURITY_HEADERS, "Content-Type": "text/html; charset=utf-8", ...headers };
+      if (setCookies.length) h["Set-Cookie"] = setCookies;
+      res.writeHead(status, h);
+      res.end(body);
+    };
+    const redirect = (location) => send(303, "", { Location: location });
+
+    try {
+      await route(req, { send, redirect, setCookies });
+    } catch (e) {
+      if (e instanceof HttpError) {
+        send(e.status, views.messagePage("Hata", e.message), e.status === 413 ? { Connection: "close" } : {});
+        if (e.status === 413) req.resume();
+        return;
+      }
+      log("Panel hatası:", e.stack || e.message);
+      send(500, views.messagePage("Hata", "Beklenmeyen bir hata oluştu. Lütfen tekrar deneyin."));
+    }
+  }
+
+  async function route(req, r) {
+    const url = new URL(req.url, "http://localhost");
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const method = req.method === "HEAD" ? "GET" : req.method;
+    if (method !== "GET" && method !== "POST") return r.send(405, views.messagePage("Hata", "Bu işlem desteklenmiyor."), { Allow: "GET, POST" });
+    const cookies = auth.parseCookies(req.headers.cookie);
+    const body = method === "POST" ? await readForm(req) : Object.create(null);
+    const t = now();
+
+    // ---- Oturum gerektirmeyen sayfalar
+    if (path === "/panel/kurulum") return setup(req, r, { url, method, body, t });
+    if (path === "/panel/giris") return login(req, r, { url, method, body, cookies, t });
+
+    // ---- Oturum kontrolü
+    const session = loadSession(cookies, t, r);
+    if (!session) return r.redirect("/panel/giris");
+    if (method === "POST" && !auth.safeEqual(body.csrf, session.csrf)) {
+      return r.send(403, views.messagePage("Güvenlik kontrolü", "Oturum doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin.", { href: "/panel/randevular", label: "Panele dön" }));
+    }
+    const business = pdb.getBusiness(db, session.business_id);
+    if (!business) return r.send(500, views.messagePage("Hata", "Bu hesaba bağlı işletme bulunamadı."));
+    const m = url.searchParams.get("m");
+    const ctx = { business, csrf: session.csrf, flash: m && FLASH[m] ? { type: "ok", text: FLASH[m] } : null };
+    const bid = business.id;
+    let mm;
+
+    if (path === "/panel" || path === "/") return r.redirect("/panel/randevular");
+
+    if (path === "/panel/cikis" && method === "POST") {
+      pdb.deleteSession(db, session.id_hash);
+      r.setCookies.push(clearCookie(SESSION_COOKIE));
+      return r.redirect("/panel/giris?m=cikis");
+    }
+
+    if (path === "/panel/randevular" && method === "GET") return listPage(r, ctx, url, t);
+
+    if (path === "/panel/randevular/yeni") return newAppointment(r, ctx, method, body, t);
+
+    if ((mm = /^\/panel\/randevular\/(\d{1,12})\/iptal$/.exec(path))) {
+      const appt = pdb.getAppointment(db, bid, Number(mm[1]));
+      if (!appt || appt.status !== "confirmed" || appt.end_ms <= t) return r.redirect("/panel/randevular?m=iptal_yok");
+      const target = notifyTarget(appt);
+      if (method === "GET") return r.send(200, views.cancelPage(ctx, { appt, canNotify: !!target }));
+      if (!pdb.cancelByOwner(db, bid, appt.id)) return r.redirect("/panel/randevular?m=iptal_yok");
+      log(`[${business.name}] Panelden iptal: randevu #${appt.id}`);
+      if (body.notify !== "1" || !target) return r.redirect("/panel/randevular?m=iptal");
+      const name = appt.customer_name || appt.known_name;
+      const text =
+        `Merhaba${name ? " " + name : ""}, ${business.name} işletmesindeki ${fmtDate(appt.start_ms)} saat ${fmtTime(appt.start_ms)} ` +
+        `${appt.service_name} randevunuz işletme tarafından iptal edildi. Yeni randevu almak için bu numaraya "menü" yazabilirsiniz.`;
+      let ok = false;
+      try {
+        ok = sendText ? !!(await sendText(business.phone_number_id, target, text)) : false;
+      } catch (e) {
+        log("İptal bildirimi gönderilemedi:", e.message);
+      }
+      return r.redirect(`/panel/randevular?m=${ok ? "iptal_bildirildi" : "iptal_bildirilemedi"}`);
+    }
+
+    if (path === "/panel/hizmetler" && method === "GET") {
+      return r.send(200, views.servicesPage(ctx, { services: pdb.listServices(db, bid) }));
+    }
+    if (path === "/panel/hizmetler/yeni") {
+      if (method === "GET") return r.send(200, views.serviceFormPage(ctx, {}));
+      const v = validateService(body);
+      if (v.error) return r.send(400, views.serviceFormPage(ctx, { values: v.values, error: v.error }));
+      pdb.addService(db, bid, v.service);
+      return r.redirect("/panel/hizmetler?m=hizmet_eklendi");
+    }
+    if ((mm = /^\/panel\/hizmetler\/(\d{1,12})$/.exec(path))) {
+      const s = pdb.getServiceAny(db, bid, Number(mm[1]));
+      if (!s) return r.send(404, views.messagePage("Bulunamadı", "Hizmet bulunamadı.", { href: "/panel/hizmetler", label: "Hizmetlere dön" }));
+      if (method === "GET") return r.send(200, views.serviceFormPage(ctx, { id: s.id, values: s }));
+      const v = validateService(body);
+      if (v.error) return r.send(400, views.serviceFormPage(ctx, { id: s.id, values: v.values, error: v.error }));
+      pdb.updateService(db, bid, s.id, v.service);
+      return r.redirect("/panel/hizmetler?m=hizmet_guncellendi");
+    }
+    if ((mm = /^\/panel\/hizmetler\/(\d{1,12})\/durum$/.exec(path)) && method === "POST") {
+      const s = pdb.getServiceAny(db, bid, Number(mm[1]));
+      if (!s) return r.send(404, views.messagePage("Bulunamadı", "Hizmet bulunamadı.", { href: "/panel/hizmetler", label: "Hizmetlere dön" }));
+      pdb.setServiceActive(db, bid, s.id, body.active === "1");
+      return r.redirect("/panel/hizmetler?m=hizmet_durum");
+    }
+
+    if (path === "/panel/saatler") {
+      if (method === "GET") return r.send(200, views.hoursPage(ctx, { form: hoursToForm(business.hours) }));
+      const p = parseHoursForm(body);
+      if (p.error) return r.send(400, views.hoursPage(ctx, { form: p.form, error: p.error }));
+      pdb.saveHours(db, bid, p.hours);
+      return r.redirect("/panel/saatler?m=saatler");
+    }
+
+    if (path === "/panel/ayarlar") {
+      if (method === "GET") return r.send(200, views.settingsPage(ctx, { values: business, email: session.email }));
+      const values = {
+        name: clean(body.name, 80),
+        slot_step_min: String(body.slot_step_min ?? ""),
+        min_lead_min: String(body.min_lead_min ?? ""),
+        booking_days: String(body.booking_days ?? ""),
+        max_active_per_customer: String(body.max_active_per_customer ?? ""),
+      };
+      const fail = (error) => r.send(400, views.settingsPage(ctx, { values, error, email: session.email }));
+      if (!values.name || values.name.length > 80) return fail("İşletme adı 1–80 karakter olmalı.");
+      const step = intIn(values.slot_step_min, 10, 60);
+      if (![10, 15, 20, 30, 60].includes(step)) return fail("Saat aralığı 10, 15, 20, 30 ya da 60 dakika olmalı.");
+      const lead = intIn(values.min_lead_min, 0, 1440);
+      if (lead == null) return fail("En erken randevu süresi 0 ile 1440 dakika arasında olmalı.");
+      const days = intIn(values.booking_days, 1, 60);
+      if (days == null) return fail("İleri tarih sınırı 1 ile 60 gün arasında olmalı.");
+      const maxActive = intIn(values.max_active_per_customer, 1, 10);
+      if (maxActive == null) return fail("Müşteri başına aktif randevu 1 ile 10 arasında olmalı.");
+      pdb.saveSettings(db, bid, { name: values.name, slot_step_min: step, min_lead_min: lead, booking_days: days, max_active_per_customer: maxActive });
+      return r.redirect("/panel/ayarlar?m=ayarlar");
+    }
+
+    if (path === "/panel/sifre") {
+      if (method === "GET") return r.send(200, views.passwordPage(ctx, {}));
+      const fail = (error) => r.send(400, views.passwordPage(ctx, { error }));
+      const user = pdb.getUser(db, session.user_id);
+      const current = String(body.current || "");
+      const pw = String(body.password || "");
+      if (current.length > auth.MAX_PASSWORD || !(await auth.verifyPassword(current, user.password_hash))) return fail("Mevcut şifre hatalı.");
+      if (pw.length < auth.MIN_PASSWORD || pw.length > auth.MAX_PASSWORD) return fail("Yeni şifre 10–200 karakter olmalı.");
+      if (pw !== String(body.password2 || "")) return fail("Yeni şifreler birbirini tutmuyor.");
+      pdb.setPassword(db, user.id, await auth.hashPassword(pw));
+      pdb.deleteOtherSessions(db, user.id, session.id_hash);
+      return r.redirect("/panel/ayarlar?m=sifre");
+    }
+
+    return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/randevular", label: "Panele dön" }));
+  }
+
+  function loadSession(cookies, t, r) {
+    const id = cookies[SESSION_COOKIE];
+    if (!id || !/^[0-9a-f]{64}$/.test(id)) return null;
+    const s = pdb.findSession(db, id);
+    if (!s) return null;
+    if (s.expires_ms <= t) {
+      pdb.deleteSession(db, s.id_hash);
+      return null;
+    }
+    // Kayan süre: saatte en fazla bir kez uzatılır
+    if (t + SESSION_MS - s.expires_ms > HOUR_MS) {
+      pdb.touchSession(db, s.id_hash, t + SESSION_MS);
+      r.setCookies.push(sessionCookie(id));
+    }
+    return s;
+  }
+
+  async function login(req, r, { url, method, body, cookies, t }) {
+    let pre = cookies[PRE_COOKIE];
+    if (!pre || !/^[0-9a-f]{48}$/.test(pre)) pre = null;
+    if (method === "GET") {
+      const s = loadSession(cookies, t, r);
+      if (s) return r.redirect("/panel/randevular");
+      if (!pre) {
+        pre = crypto.randomBytes(24).toString("hex");
+        r.setCookies.push(auth.cookie(PRE_COOKIE, pre, { maxAgeSec: 24 * 3600, secure }));
+      }
+      const notice = url.searchParams.get("m") === "cikis" ? "Çıkış yaptınız." : null;
+      return r.send(200, views.loginPage({ csrf: pre, notice }));
+    }
+    if (!pre || !auth.safeEqual(body.csrf, pre)) {
+      return r.send(403, views.messagePage("Güvenlik kontrolü", "Form süresi dolmuş. Lütfen giriş sayfasını yenileyip tekrar deneyin.", { href: "/panel/giris", label: "Giriş sayfası" }));
+    }
+    const email = clean(body.email, 120).toLowerCase();
+    const password = String(body.password || "");
+    const ip = auth.clientIp(req);
+    const page = (status, error) => r.send(status, views.loginPage({ csrf: pre, email, error }));
+    if (emailLimiter.blocked(email, t) || ipLimiter.blocked(ip, t)) {
+      log(`Panel girişi sınırlandı (çok fazla başarısız deneme), IP ${ip}`);
+      return page(429, "Çok fazla başarısız deneme. Lütfen 15 dakika sonra tekrar deneyin.");
+    }
+    const user = email ? pdb.getUserByEmail(db, email) : null;
+    const ok = password.length <= auth.MAX_PASSWORD && (await auth.verifyPassword(password, user && user.password_hash)) && !!user;
+    if (!ok) {
+      emailLimiter.fail(email, t);
+      ipLimiter.fail(ip, t);
+      return page(401, "E-posta ya da şifre hatalı.");
+    }
+    emailLimiter.reset(email);
+    const sid = pdb.createSession(db, user.id, t, SESSION_MS);
+    r.setCookies.push(sessionCookie(sid), clearCookie(PRE_COOKIE));
+    return r.redirect("/panel/randevular");
+  }
+
+  async function setup(req, r, { url, method, body, t }) {
+    if (pdb.countUsers(db) > 0) {
+      return r.send(410, views.messagePage("Kurulum tamamlandı", "Panel hesabı zaten oluşturulmuş.", { href: "/panel/giris", label: "Giriş yap" }));
+    }
+    const token = method === "GET" ? url.searchParams.get("t") : body.t;
+    if (!pdb.validSetupToken(db, token, t)) {
+      return r.send(404, views.messagePage("Bağlantı geçersiz", "Kurulum bağlantısı geçersiz ya da süresi dolmuş. Sunucu yeniden başlatıldığında kayıtlarda yeni bir bağlantı oluşur."));
+    }
+    const businesses = pdb.listBusinesses(db);
+    if (!businesses.length) return r.send(409, views.messagePage("İşletme yok", "Önce veritabanına bir işletme eklenmeli (ör. DEMO_PHONE_NUMBER_ID ile)."));
+    if (method === "GET") return r.send(200, views.setupPage({ token, businesses }));
+
+    const values = { email: clean(body.email, 120).toLowerCase(), business_id: String(body.business_id || "") };
+    const fail = (error) => r.send(400, views.setupPage({ token, businesses, values, error }));
+    const businessId = intIn(values.business_id, 1, 1e9);
+    if (!businessId || !businesses.some((b) => b.id === businessId)) return fail("Lütfen bir işletme seçin.");
+    if (!validEmail(values.email)) return fail("Geçerli bir e-posta adresi girin.");
+    const pw = String(body.password || "");
+    if (pw.length < auth.MIN_PASSWORD || pw.length > auth.MAX_PASSWORD) return fail("Şifre 10–200 karakter olmalı.");
+    if (pw !== String(body.password2 || "")) return fail("Şifreler birbirini tutmuyor.");
+    const hash = await auth.hashPassword(pw);
+
+    let userId;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!pdb.validSetupToken(db, token, t)) {
+        db.exec("ROLLBACK");
+        return r.send(410, views.messagePage("Bağlantı kullanıldı", "Bu kurulum bağlantısı az önce kullanıldı.", { href: "/panel/giris", label: "Giriş yap" }));
+      }
+      userId = pdb.createUser(db, { email: values.email, passwordHash: hash, businessId, nowMs: t });
+      pdb.clearSetupTokens(db);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    log(`Panel hesabı oluşturuldu (işletme #${businessId})`);
+    const sid = pdb.createSession(db, userId, t, SESSION_MS);
+    r.setCookies.push(sessionCookie(sid));
+    return r.redirect("/panel/randevular?m=kurulum");
+  }
+
+  function listPage(r, ctx, url, t) {
+    const bid = ctx.business.id;
+    const today = startOfLocalDay(t);
+    const weekStart = today - ((localParts(t).weekday + 6) % 7) * DAY_MS; // Pazartesi
+    const weekEnd = weekStart + 7 * DAY_MS;
+    const g = url.searchParams.get("g");
+    const filter = ["bugun", "hafta", "tumu", "gecmis"].includes(g) ? g : "tumu";
+    let list;
+    if (filter === "bugun") list = pdb.listAppointments(db, bid, today, today + DAY_MS);
+    else if (filter === "hafta") list = pdb.listAppointments(db, bid, today, weekEnd);
+    else if (filter === "gecmis") list = pdb.listAppointments(db, bid, today - 30 * DAY_MS, t, true);
+    else list = pdb.listAppointments(db, bid, today, today + 31 * DAY_MS);
+
+    const groups = [];
+    for (const a of list) {
+      const day = startOfLocalDay(a.start_ms);
+      let grp = groups[groups.length - 1];
+      if (!grp || grp.day !== day) {
+        const diff = Math.round((day - today) / DAY_MS);
+        const prefix = diff === 0 ? "Bugün · " : diff === 1 ? "Yarın · " : diff === -1 ? "Dün · " : "";
+        grp = { day, label: prefix + fmtDate(day + 12 * HOUR_MS), items: [] };
+        groups.push(grp);
+      }
+      grp.items.push(a);
+    }
+    const counts = {
+      today: pdb.countConfirmed(db, bid, today, today + DAY_MS),
+      week: pdb.countConfirmed(db, bid, weekStart, weekEnd),
+    };
+    return r.send(200, views.appointmentsPage(ctx, { filter, groups, counts, nowMs: t }));
+  }
+
+  function newAppointment(r, ctx, method, body, t) {
+    const business = ctx.business;
+    const services = pdb.listServices(db, business.id);
+    const minDate = isoDate(t);
+    if (method === "GET") return r.send(200, views.newAppointmentPage(ctx, { services, minDate }));
+
+    const values = {
+      service_id: String(body.service_id || ""),
+      date: String(body.date || "").slice(0, 10),
+      time: String(body.time || "").slice(0, 5),
+      name: clean(body.name, 80),
+      phone: clean(body.phone, 20),
+      outside: body.outside === "1",
+    };
+    const fail = (error, freeSlots) => r.send(400, views.newAppointmentPage(ctx, { services, values, error, freeSlots, minDate }));
+    const sid = intIn(values.service_id, 1, 1e12);
+    const service = sid && services.find((s) => s.id === sid && s.active);
+    if (!service) return fail("Lütfen bir hizmet seçin.");
+    const date = parseDate(values.date);
+    if (!date) return fail("Geçerli bir tarih seçin.");
+    if (!HHMM.test(values.time)) return fail("Saati SS:DD biçiminde girin (ör. 14:30).");
+    if (!values.name || values.name.length > 80) return fail("Müşteri adı 1–80 karakter olmalı.");
+    const ph = normalizePhone(values.phone);
+    if (ph.error) return fail(ph.error);
+
+    const startMs = localToMs(date.y, date.mo, date.d, values.time);
+    const endMs = startMs + service.duration_min * 60000;
+    if (startMs < t) return fail("Geçmiş bir saate randevu eklenemez.");
+    if (startMs > t + 365 * DAY_MS) return fail("En fazla bir yıl sonrasına randevu eklenebilir.");
+    if (!values.outside && !withinHours(business, startMs, endMs)) {
+      return fail("Bu saat çalışma saatleri dışında kalıyor. Yine de eklemek için \"Çalışma saatleri dışında olsa da ekle\" kutusunu işaretleyin.");
+    }
+
+    let key;
+    let existingCustomer = false;
+    if (ph.phone) {
+      key = pdb.findCustomerKeyByPhone(db, business.id, ph.phone);
+      existingCustomer = !!key;
+      key = key || ph.phone;
+    } else {
+      key = "elle:" + crypto.randomBytes(8).toString("hex");
+    }
+    const id = db_.bookAppointment(db, {
+      businessId: business.id,
+      serviceId: service.id,
+      phone: key,
+      name: values.name,
+      startMs,
+      endMs,
+      nowMs: t,
+    });
+    if (!id) {
+      const free = freeSlotsForDay(db, business, service, startOfLocalDay(startMs), t).map(fmtTime);
+      return fail("Bu saat başka bir randevuyla çakışıyor. Lütfen başka bir saat seçin.", free);
+    }
+    if (ph.phone && !existingCustomer) db_.upsertCustomer(db, business.id, { key, phone: ph.phone, name: values.name }, t);
+    if (!ph.phone) pdb.skipReminders(db, id, t);
+    log(`[${business.name}] Panelden randevu eklendi: #${id}`);
+    return r.redirect("/panel/randevular?m=eklendi");
+  }
+
+  return { handle, setupToken };
+}
+
+const isPanelPath = (pathname) => pathname === "/panel" || pathname.startsWith("/panel/");
+
+module.exports = { createPanel, isPanelPath, parseHoursForm, normalizePhone, validateService, hoursToForm };

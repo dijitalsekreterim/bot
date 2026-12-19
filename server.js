@@ -5,6 +5,7 @@ const db_ = require("./src/db");
 const { handleMessage } = require("./src/flow");
 const { log, validSignature, sendText, sendTemplate, extractMessages } = require("./src/whatsapp");
 const reminders = require("./src/reminders");
+const { createPanel, isPanelPath } = require("./src/panel/router");
 
 const PORT = process.env.PORT || 3000;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || "";
@@ -16,6 +17,8 @@ const DEMO_PHONE_NUMBER_ID = process.env.DEMO_PHONE_NUMBER_ID || "";
 const db = db_.openDb();
 reminders.migrate(db);
 if (DEMO_PHONE_NUMBER_ID) db_.seedDemoBusiness(db, DEMO_PHONE_NUMBER_ID);
+// İşletme sahibi paneli (/panel). Kullanıcı yoksa kayıtlara tek kullanımlık kurulum bağlantısı yazılır.
+const panel = createPanel(db, { log, sendText: WHATSAPP_TOKEN ? (pnid, to, body) => sendText(WHATSAPP_TOKEN, pnid, to, body) : null });
 
 function send(res, status, body) {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
@@ -47,6 +50,7 @@ async function processWebhook(payload) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
+  if (isPanelPath(url.pathname)) return panel.handle(req, res);
 
   if (url.pathname === "/" || url.pathname === "/health") {
     return send(res, 200, "Dijital Sekreterim bot çalışıyor ✅");
