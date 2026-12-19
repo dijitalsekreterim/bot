@@ -178,13 +178,60 @@ test("giriş: doğru/yanlış şifre ve e-posta başına deneme sınırı", asyn
   }
 });
 
-test("giriş: IP başına deneme sınırı (X-Forwarded-For ilk adres)", async () => {
+test("giriş: IP başına deneme sınırı (X-Forwarded-For'un vekilin eklediği son adresi)", async () => {
   const env = await start();
   try {
     await setupOwner(env);
-    for (let i = 0; i < 5; i++) assert.equal((await env.client("7.7.7.7, 10.0.0.1").login(`baska${i}@ornek.com`, "yanlis-sifre-000")).status, 401);
+    // İlk adres saldırganın uydurduğu değer; her denemede değiştirse de sınır son adrese (gerçek IP) göre işler
+    for (let i = 0; i < 5; i++) assert.equal((await env.client(`1.2.3.${i}, 7.7.7.7`).login(`baska${i}@ornek.com`, "yanlis-sifre-000")).status, 401);
+    assert.equal((await env.client("9.9.9.9, 7.7.7.7").login("sahip@ornek.com")).status, 429);
     assert.equal((await env.client("7.7.7.7").login("sahip@ornek.com")).status, 429);
     assert.equal((await env.client("8.8.8.8").login("sahip@ornek.com")).status, 303);
+    // başarılı giriş IP sayacını artırmaz
+    for (let i = 0; i < 6; i++) assert.equal((await env.client("6.6.6.6").login("sahip@ornek.com")).status, 303);
+  } finally {
+    await env.close();
+  }
+});
+
+test("giriş: aynı anda gönderilen denemeler sınırı aşamaz", async () => {
+  const env = await start();
+  try {
+    await setupOwner(env);
+    const clients = [];
+    for (let i = 0; i < 12; i++) {
+      const c = env.client(`10.9.0.${i}`);
+      clients.push({ c, csrf: await c.csrf("/panel/giris") });
+    }
+    const results = await Promise.all(
+      clients.map(({ c, csrf }) => c.post("/panel/giris", { csrf, email: "sahip@ornek.com", password: "yanlis-sifre-000" }))
+    );
+    const statuses = results.map((r) => r.status);
+    assert.equal(statuses.filter((s) => s === 401).length, 5, statuses.join(","));
+    assert.equal(statuses.filter((s) => s === 429).length, 7, statuses.join(","));
+  } finally {
+    await env.close();
+  }
+});
+
+test("geçersiz istek adresi 400 döner, süreç ayakta kalır", async () => {
+  const env = await start();
+  try {
+    const { requestUrl } = require("../src/panel/router");
+    assert.equal(requestUrl("//a:99999/"), null);
+    assert.equal(requestUrl("/panel/giris?m=x").pathname, "/panel/giris");
+    const port = new URL(env.base).port;
+    const raw = (target) =>
+      new Promise((resolve, reject) => {
+        const net = require("node:net");
+        const sock = net.connect(port, "127.0.0.1", () => sock.end(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+        let out = "";
+        sock.on("data", (d) => (out += d));
+        sock.on("end", () => resolve(out));
+        sock.on("error", reject);
+      });
+    assert.match(await raw("//a:99999/panel"), /^HTTP\/1\.1 400/);
+    assert.match(await raw("/panel/giris"), /^HTTP\/1\.1 200/);
   } finally {
     await env.close();
   }
@@ -220,7 +267,7 @@ test("çerez ayarları ve güvenlik başlıkları", async () => {
     assert.match(sc, /SameSite=Lax/);
     assert.match(sc, /Path=\/panel/);
     const page = await c.get("/panel/randevular");
-    assert.match(page.headers.get("content-security-policy"), /default-src 'self'.*frame-ancestors 'none'/);
+    assert.match(page.headers.get("content-security-policy"), /default-src 'self'.*frame-ancestors 'none'.*base-uri 'none'/);
     assert.equal(page.headers.get("x-content-type-options"), "nosniff");
     assert.equal(page.headers.get("referrer-policy"), "same-origin");
     // oturum veritabanında özet olarak saklanır
@@ -580,4 +627,8 @@ test("yardımcılar: saat formu ve telefon biçimi", () => {
   assert.equal(normalizePhone("532 123 4567").phone, "905321234567");
   assert.equal(normalizePhone("").phone, null);
   assert.ok(normalizePhone("123").error);
+  // eksik haneli yerel numara ya da 0 ile başlayan ülke kodu kabul edilmez
+  assert.ok(normalizePhone("0532123456").error);
+  assert.ok(normalizePhone("+0532123456").error);
+  assert.equal(normalizePhone("0044 20 7946 0958").phone, "442079460958");
 });

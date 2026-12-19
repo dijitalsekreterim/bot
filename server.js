@@ -5,7 +5,7 @@ const db_ = require("./src/db");
 const { handleMessage } = require("./src/flow");
 const { log, validSignature, sendText, sendTemplate, extractMessages } = require("./src/whatsapp");
 const reminders = require("./src/reminders");
-const { createPanel, isPanelPath } = require("./src/panel/router");
+const { createPanel, isPanelPath, requestUrl } = require("./src/panel/router");
 
 const PORT = process.env.PORT || 3000;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || "";
@@ -49,8 +49,14 @@ async function processWebhook(payload) {
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, "http://localhost");
-  if (isPanelPath(url.pathname)) return panel.handle(req, res);
+  const url = requestUrl(req.url);
+  if (!url) return send(res, 400, "Bad request"); // geçersiz adres süreci düşürmesin
+  if (isPanelPath(url.pathname)) {
+    return panel.handle(req, res).catch((e) => {
+      log("Panel hatası:", e.stack || e.message);
+      if (!res.headersSent) send(res, 500, "Hata");
+    });
+  }
 
   if (url.pathname === "/" || url.pathname === "/health") {
     return send(res, 200, "Dijital Sekreterim bot çalışıyor ✅");

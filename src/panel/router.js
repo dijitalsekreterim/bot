@@ -17,7 +17,7 @@ const PRE_COOKIE = "ds_panel_pre"; // giriş formu için CSRF (oturum açılmada
 
 const SECURITY_HEADERS = {
   "Content-Security-Policy":
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "same-origin",
   "X-Frame-Options": "DENY",
@@ -74,7 +74,8 @@ function normalizePhone(input) {
   if (!/^\d+$/.test(d)) return { error: "Telefon numarası sadece rakamlardan oluşmalı." };
   if (d.length === 11 && d.startsWith("0")) d = "9" + d;
   else if (d.length === 10 && d.startsWith("5")) d = "90" + d;
-  if (d.length < 10 || d.length > 15) return { error: "Telefon numarası geçersiz. Örnek: 0532 123 45 67" };
+  // Ülke kodu 0 ile başlamaz (ör. eksik haneli "0532..." ya da "+0...")
+  if (d.length < 10 || d.length > 15 || d.startsWith("0")) return { error: "Telefon numarası geçersiz. Örnek: 0532 123 45 67" };
   return { phone: d };
 }
 
@@ -230,7 +231,8 @@ function createPanel(db, opts = {}) {
   }
 
   async function route(req, r) {
-    const url = new URL(req.url, "http://localhost");
+    const url = requestUrl(req.url);
+    if (!url) return r.send(400, views.messagePage("Hata", "Geçersiz adres."));
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = req.method === "HEAD" ? "GET" : req.method;
     if (method !== "GET" && method !== "POST") return r.send(405, views.messagePage("Hata", "Bu işlem desteklenmiyor."), { Allow: "GET, POST" });
@@ -403,14 +405,15 @@ function createPanel(db, opts = {}) {
       log(`Panel girişi sınırlandı (çok fazla başarısız deneme), IP ${ip}`);
       return page(429, "Çok fazla başarısız deneme. Lütfen 15 dakika sonra tekrar deneyin.");
     }
+    // Deneme, şifre kontrolünden (await) ÖNCE sayılır; yoksa aynı anda gönderilen çok sayıda
+    // istek sınırı aşar. Başarılı girişte bu deneme geri alınır.
+    emailLimiter.fail(email, t);
+    ipLimiter.fail(ip, t);
     const user = email ? pdb.getUserByEmail(db, email) : null;
     const ok = password.length <= auth.MAX_PASSWORD && (await auth.verifyPassword(password, user && user.password_hash)) && !!user;
-    if (!ok) {
-      emailLimiter.fail(email, t);
-      ipLimiter.fail(ip, t);
-      return page(401, "E-posta ya da şifre hatalı.");
-    }
+    if (!ok) return page(401, "E-posta ya da şifre hatalı.");
     emailLimiter.reset(email);
+    ipLimiter.undo(ip, t);
     const sid = pdb.createSession(db, user.id, t, SESSION_MS);
     r.setCookies.push(sessionCookie(sid), clearCookie(PRE_COOKIE));
     return r.redirect("/panel/randevular");
@@ -556,4 +559,14 @@ function createPanel(db, opts = {}) {
 
 const isPanelPath = (pathname) => pathname === "/panel" || pathname.startsWith("/panel/");
 
-module.exports = { createPanel, isPanelPath, parseHoursForm, normalizePhone, validateService, hoursToForm };
+// req.url'i güvenle çözer. WHATWG URL bazı geçerli HTTP istek hedeflerinde (ör. "//a:99999/")
+// hata fırlatır; yakalanmazsa tek bir istek tüm süreci düşürür. Geçersizse null döner.
+function requestUrl(rawUrl) {
+  try {
+    return new URL(String(rawUrl || "/"), "http://localhost");
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { createPanel, isPanelPath, requestUrl, parseHoursForm, normalizePhone, validateService, hoursToForm };

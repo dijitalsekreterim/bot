@@ -79,13 +79,27 @@ function createLimiter({ max = 5, windowMs = 15 * 60 * 1000 } = {}) {
     reset(key) {
       hits.delete(key);
     },
+    // Önceden sayılmış bir denemeyi geri al (başarılı giriş)
+    undo(key, at) {
+      const a = hits.get(key);
+      if (!a) return;
+      const i = a.lastIndexOf(at);
+      if (i >= 0) a.splice(i, 1);
+      if (!a.length) hits.delete(key);
+    },
   };
 }
 
-// İstemci IP'si: vekil sunucu arkasında X-Forwarded-For'un ilk adresi
-function clientIp(req) {
-  const xff = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-  return xff || (req.socket && req.socket.remoteAddress) || "?";
+// İstemci IP'si: vekil sunucu (Traefik) gerçek istemci adresini X-Forwarded-For'un SONUNA ekler.
+// İlk adres istemcinin kendi yazdığı değer olabilir (sahte), bu yüzden sondan sayılır.
+// Önde birden fazla güvenilir vekil varsa (ör. CDN + Traefik) PANEL_PROXY_HOPS ile artırılır.
+function clientIp(req, hops = Number(process.env.PANEL_PROXY_HOPS) || 1) {
+  const list = String(req.headers["x-forwarded-for"] || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const ip = list.length ? list[Math.max(0, list.length - hops)] : "";
+  return ip || (req.socket && req.socket.remoteAddress) || "?";
 }
 
 module.exports = { hashPassword, verifyPassword, safeEqual, parseCookies, cookie, createLimiter, clientIp, MIN_PASSWORD, MAX_PASSWORD };

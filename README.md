@@ -32,6 +32,7 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 **Ortam değişkeni:**
 
 - `PANEL_BASE_URL` (isteğe bağlı): Kurulum bağlantısında kullanılan adres. Varsayılan `https://api.dijitalsekreterim.com.tr`. `http://` ile başlarsa (yerel deneme) çerezlere `Secure` bayrağı konmaz.
+- `PANEL_PROXY_HOPS` (isteğe bağlı, varsayılan 1): Giriş deneme sınırı için istemci IP'si X-Forwarded-For'un sondan bu kadarıncı adresinden alınır. Sadece Traefik varsa 1; önünde ayrıca bir CDN/vekil varsa 2.
 
 **Özellikler:**
 
