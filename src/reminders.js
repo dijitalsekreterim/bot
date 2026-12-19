@@ -48,10 +48,11 @@ function dueReminders(db, nowMs) {
   for (const k of KINDS) {
     const rows = db
       .prepare(
-        `SELECT a.*, s.name AS service_name, b.name AS business_name, b.phone_number_id, li.last_ms
+        `SELECT a.*, s.name AS service_name, b.name AS business_name, b.phone_number_id, li.last_ms, c.phone AS known_phone
          FROM appointments a
          JOIN services s ON s.id = a.service_id
          JOIN businesses b ON b.id = a.business_id AND b.active = 1
+         LEFT JOIN customers c ON c.business_id = a.business_id AND c.customer_key = a.customer_phone
          LEFT JOIN last_inbound li ON li.business_id = a.business_id AND li.customer_phone = a.customer_phone
          LEFT JOIN reminders_sent r ON r.appointment_id = a.id AND r.kind = ?
          WHERE a.status = 'confirmed' AND r.appointment_id IS NULL
@@ -105,9 +106,9 @@ async function runReminders(db, nowMs, send, { template = process.env.REMINDER_T
   for (const r of due) {
     let result;
     if (r.inWindow) {
-      result = (await send.text(r.phone_number_id, r.customer_phone, reminderText(r, nowMs))) ? "sent" : "failed";
+      result = (await send.text(r.phone_number_id, r.known_phone || r.customer_phone, reminderText(r, nowMs))) ? "sent" : "failed";
     } else if (template) {
-      result = (await send.template(r.phone_number_id, r.customer_phone, template, lang, templateParams(r, nowMs)))
+      result = (await send.template(r.phone_number_id, r.known_phone || r.customer_phone, template, lang, templateParams(r, nowMs)))
         ? "template"
         : "failed";
     } else {

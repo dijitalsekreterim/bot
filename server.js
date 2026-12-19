@@ -35,12 +35,13 @@ async function processWebhook(payload) {
       log("Kayıtlı olmayan numaraya mesaj geldi:", m.phoneNumberId);
       continue;
     }
+    db_.upsertCustomer(db, business.id, { key: m.from, phone: m.phone, name: m.name }, now);
     reminders.touchInbound(db, business.id, m.from, now);
     log(`[${business.name}] Gelen:`, m.from, "->", m.text || `[${m.type}]`, m.debugShape);
     const replies = m.text
       ? handleMessage(db, { business, phone: m.from, name: m.name, text: m.text, nowMs: now })
       : ['Şimdilik sadece yazılı mesajları anlayabiliyorum. Başlamak için "menü" yazın.'];
-    for (const r of replies) await sendText(WHATSAPP_TOKEN, m.phoneNumberId, m.from, r);
+    for (const r of replies) await sendText(WHATSAPP_TOKEN, m.phoneNumberId, m.sendTo || m.from, r);
   }
 }
 

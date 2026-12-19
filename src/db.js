@@ -56,6 +56,16 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data",
       PRIMARY KEY (business_id, customer_phone)
     );
 
+    -- Müşteri rehberi: kalıcı anahtar (kullanıcı kimliği ya da telefon), bilinen telefon ve ad
+    CREATE TABLE IF NOT EXISTS customers (
+      business_id INTEGER NOT NULL,
+      customer_key TEXT NOT NULL,
+      phone TEXT,
+      name TEXT,
+      updated_ms INTEGER NOT NULL,
+      PRIMARY KEY (business_id, customer_key)
+    );
+
     -- Meta aynı mesajı tekrar gönderebilir; bir kez işlemek için
     CREATE TABLE IF NOT EXISTS processed_messages (
       id TEXT PRIMARY KEY,
@@ -181,8 +191,34 @@ function markMessageProcessed(db, messageId, nowMs) {
   return r.changes > 0;
 }
 
+// Müşteri kaydını günceller. Hem kimlik hem telefon biliniyorsa, daha önce telefonla açılmış
+// kayıtları (randevu, oturum) kimliğe taşır; böylece aynı kişi iki müşteri sayılmaz.
+function upsertCustomer(db, businessId, { key, phone, name }, nowMs) {
+  if (!key) return;
+  db.prepare(
+    `INSERT INTO customers (business_id, customer_key, phone, name, updated_ms) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (business_id, customer_key) DO UPDATE SET
+       phone = COALESCE(excluded.phone, customers.phone),
+       name = COALESCE(excluded.name, customers.name),
+       updated_ms = excluded.updated_ms`
+  ).run(businessId, key, phone || null, name || null, nowMs);
+  if (phone && phone !== key) {
+    db.prepare("UPDATE appointments SET customer_phone = ? WHERE business_id = ? AND customer_phone = ?").run(key, businessId, phone);
+    db.prepare("UPDATE OR IGNORE sessions SET customer_phone = ? WHERE business_id = ? AND customer_phone = ?").run(key, businessId, phone);
+    db.prepare("DELETE FROM sessions WHERE business_id = ? AND customer_phone = ?").run(businessId, phone);
+    db.prepare("DELETE FROM customers WHERE business_id = ? AND customer_key = ?").run(businessId, phone);
+  }
+}
+
+function getCustomerPhone(db, businessId, key) {
+  const c = db.prepare("SELECT phone FROM customers WHERE business_id = ? AND customer_key = ?").get(businessId, key);
+  return (c && c.phone) || null;
+}
+
 module.exports = {
   openDb,
+  upsertCustomer,
+  getCustomerPhone,
   seedDemoBusiness,
   getBusinessByPhoneNumberId,
   getServices,

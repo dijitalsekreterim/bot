@@ -164,3 +164,26 @@ test("TEST_RECIPIENT_MAP ile kullanıcı kimliği telefona çevrilir", () => {
     delete process.env.TEST_RECIPIENT_MAP;
   }
 });
+
+test("hem telefon hem kimlik gelirse anahtar kimlik, cevap telefona gider", () => {
+  const [m] = extractMessages(wrap({ contacts: [{ wa_id: "905301", user_id: "TR.55", profile: { name: "Ali" } }], messages: [{ id: "d", from: "905301", from_user_id: "TR.55", type: "text", text: { body: "1" } }] }));
+  assert.equal(m.from, "TR.55");
+  assert.equal(m.phone, "905301");
+  assert.equal(m.sendTo, "905301");
+});
+
+test("telefonla açılan randevu, kimlik öğrenilince aynı müşteriye taşınır", () => {
+  const { db, business, say } = setup();
+  say("merhaba", "905301");
+  say("1", "905301"); say("1", "905301"); say("1", "905301");
+  const r = say("1", "905301");
+  if (/onayla/i.test(r)) say("onayla", "905301");
+  const before = db.prepare("SELECT COUNT(*) AS n FROM appointments WHERE customer_phone = '905301'").get().n;
+  assert.equal(before, 1);
+  db_.upsertCustomer(db, business.id, { key: "TR.55", phone: "905301", name: "Ali" }, NOW);
+  const afterPhone = db.prepare("SELECT COUNT(*) AS n FROM appointments WHERE customer_phone = '905301'").get().n;
+  const afterKey = db.prepare("SELECT COUNT(*) AS n FROM appointments WHERE customer_phone = 'TR.55'").get().n;
+  assert.equal(afterPhone, 0);
+  assert.equal(afterKey, before);
+  assert.equal(db_.getCustomerPhone(db, business.id, "TR.55"), "905301");
+});

@@ -103,12 +103,16 @@ function extractMessages(payload) {
           const i = m.interactive || {};
           text = (i.button_reply && i.button_reply.title) || (i.list_reply && i.list_reply.title) || null;
         } else if (m.type === "button") text = m.button && m.button.text;
-        // Gönderen: yeni API sürümlerinde "from" boş gelebilir; kişi listesine ve kullanıcı kimliğine de bak.
+        // Gönderen: Meta bazen telefon (from/wa_id), bazen sadece kullanıcı kimliği (from_user_id/user_id) yollar.
+        // Müşteriyi hep aynı anahtarla tanımak için kullanıcı kimliği varsa o, yoksa telefon kullanılır.
         const only = contacts.length === 1 ? contacts[0] : null;
-        const from = m.from || (only && only.wa_id) || m.from_user_id || (only && only.user_id) || null;
+        const phone = m.from || (only && only.wa_id) || null;
+        const userId = m.from_user_id || (only && only.user_id) || null;
+        const from = userId || phone; // kalıcı müşteri anahtarı
+        const sendTo = phone || userId; // cevap: telefon biliniyorsa telefona
         // Sadece alan adları (değerler değil): biçim değişirse kayıtlarda görebilmek için
         const debugShape = `mesaj[${Object.keys(m).join(",")}] kişiler[${contacts.map((c) => Object.keys(c).join("+")).join(";")}]`;
-        out.push({ id: m.id, phoneNumberId, from, name: nameOf(from) || (only && only.profile && only.profile.name) || null, type: m.type, text, debugShape });
+        out.push({ id: m.id, phoneNumberId, from, phone, userId, sendTo, name: nameOf(from) || (only && only.profile && only.profile.name) || null, type: m.type, text, debugShape });
       }
     }
   }
