@@ -27,13 +27,36 @@ function textPayload(to, text) {
   return { messaging_product: "whatsapp", ...target, type: "text", text: { body: text } };
 }
 
+// Onaylı şablon mesajı (24 saat penceresi dışındaki mesajlar için)
+function templatePayload(to, name, lang, params) {
+  const target = isUserId(to) ? { recipient: to } : { to };
+  return {
+    messaging_product: "whatsapp",
+    ...target,
+    type: "template",
+    template: {
+      name,
+      language: { code: lang },
+      components: params.length ? [{ type: "body", parameters: params.map((t) => ({ type: "text", text: String(t) })) }] : [],
+    },
+  };
+}
+
+async function sendTemplate(token, phoneNumberId, to, name, lang, params) {
+  return postMessage(token, phoneNumberId, templatePayload(to, name, lang, params));
+}
+
 async function sendText(token, phoneNumberId, to, text) {
+  return postMessage(token, phoneNumberId, textPayload(to, text));
+}
+
+async function postMessage(token, phoneNumberId, payload) {
   const url = `https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`;
   try {
     const r = await fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(textPayload(to, text)),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000),
     });
     if (!r.ok) log("Mesaj gönderilemedi:", r.status, await r.text());
@@ -75,4 +98,4 @@ function extractMessages(payload) {
   return out;
 }
 
-module.exports = { log, validSignature, sendText, extractMessages, textPayload };
+module.exports = { log, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload };

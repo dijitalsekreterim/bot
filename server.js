@@ -3,7 +3,8 @@
 const http = require("http");
 const db_ = require("./src/db");
 const { handleMessage } = require("./src/flow");
-const { log, validSignature, sendText, extractMessages } = require("./src/whatsapp");
+const { log, validSignature, sendText, sendTemplate, extractMessages } = require("./src/whatsapp");
+const reminders = require("./src/reminders");
 
 const PORT = process.env.PORT || 3000;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || "";
@@ -13,6 +14,7 @@ const APP_SECRET = process.env.APP_SECRET || "";
 const DEMO_PHONE_NUMBER_ID = process.env.DEMO_PHONE_NUMBER_ID || "";
 
 const db = db_.openDb();
+reminders.migrate(db);
 if (DEMO_PHONE_NUMBER_ID) db_.seedDemoBusiness(db, DEMO_PHONE_NUMBER_ID);
 
 function send(res, status, body) {
@@ -33,6 +35,7 @@ async function processWebhook(payload) {
       log("Kayıtlı olmayan numaraya mesaj geldi:", m.phoneNumberId);
       continue;
     }
+    reminders.touchInbound(db, business.id, m.from, now);
     log(`[${business.name}] Gelen:`, m.from, "->", m.text || `[${m.type}]`, m.debugShape);
     const replies = m.text
       ? handleMessage(db, { business, phone: m.from, name: m.name, text: m.text, nowMs: now })
@@ -103,7 +106,30 @@ async function checkToken() {
   }
 }
 
+// Hatırlatmalar: her dakika kontrol et (bir tur bitmeden yenisi başlamaz)
+let reminderBusy = false;
+async function reminderTick() {
+  if (reminderBusy || !WHATSAPP_TOKEN) return;
+  reminderBusy = true;
+  try {
+    await reminders.runReminders(
+      db,
+      Date.now(),
+      {
+        text: (pnid, to, body) => sendText(WHATSAPP_TOKEN, pnid, to, body),
+        template: (pnid, to, name, lang, params) => sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params),
+      },
+      { log }
+    );
+  } catch (e) {
+    log("Hatırlatma hatası:", e.stack || e.message);
+  } finally {
+    reminderBusy = false;
+  }
+}
+
 server.listen(PORT, () => {
   log(`Bot ${PORT} portunda çalışıyor`);
   checkToken();
+  setInterval(reminderTick, 60 * 1000);
 });
