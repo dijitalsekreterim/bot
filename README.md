@@ -17,6 +17,34 @@ Gizli bilgiler koda yazılmaz:
 
 Bot her dakika randevuları kontrol eder; randevudan 24 saat ve 2 saat önce müşteriye hatırlatma gönderir. WhatsApp kuralı gereği müşteri son 24 saatte yazdıysa düz mesaj, yazmadıysa onaylı şablon kullanılır. Son anda alınan randevulara gereksiz hatırlatma gitmez, iptal edilenlere hiç gitmez.
 
+## Panel (işletme sahibi)
+
+İşletme sahibi telefonundan `https://api.dijitalsekreterim.com.tr/panel` adresine girerek randevularını ve ayarlarını yönetir. Bot ile aynı uygulama ve aynı veritabanı kullanılır; ek paket gerekmez.
+
+**İlk kurulum:** Panelde hiç kullanıcı yoksa uygulama açılırken kayıtlara (Coolify → Logs) tek satır yazar:
+
+```
+Panel kurulum bağlantısı: https://api.dijitalsekreterim.com.tr/panel/kurulum?t=...
+```
+
+Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işletmeyi seçin. Bağlantı tek kullanımlıktır ve 24 saat geçerlidir; kullanılınca silinir. Süresi dolarsa uygulamayı yeniden başlatın, hâlâ kullanıcı yoksa yeni bağlantı yazılır. Kullanıcı oluştuktan sonra bağlantı üretilmez. Veritabanında bağlantının ve oturumların sadece özetleri (sha256) saklanır.
+
+**Ortam değişkeni:**
+
+- `PANEL_BASE_URL` (isteğe bağlı): Kurulum bağlantısında kullanılan adres. Varsayılan `https://api.dijitalsekreterim.com.tr`. `http://` ile başlarsa (yerel deneme) çerezlere `Secure` bayrağı konmaz.
+
+**Özellikler:**
+
+- Giriş / çıkış, şifre değiştirme (diğer cihazlardaki oturumlar kapanır)
+- Randevular: bugün ve yaklaşan randevular gün gün; Bugün / Bu hafta / Tümü (30 gün) / Geçmiş (30 gün) filtreleri; bugünkü ve bu haftaki randevu sayısı. Müşterinin telefonu biliniyorsa gösterilir, yoksa "WhatsApp kullanıcısı" yazar.
+- Randevu iptali (onay adımıyla); isteğe bağlı olarak müşteriye WhatsApp ile bildirim. Bildirim gönderilemezse iptal yine yapılır ve uyarı gösterilir.
+- Elle randevu ekleme (telefonla / yüz yüze): botla aynı çakışma kontrolü, çalışma saati kontrolü (istenirse dışına da eklenebilir). Telefonu girilmeyen randevulara hatırlatma gönderilmez.
+- Hizmetler: ekleme, düzenleme, aktif/pasif yapma (silme yok; eski randevular korunur)
+- Çalışma saatleri: her gün için kapalı ya da bir/iki zaman aralığı
+- Ayarlar: işletme adı, saat aralığı, en erken randevu süresi, kaç gün ileri, müşteri başına aktif randevu
+
+**Güvenlik:** scrypt ile şifre özeti, 30 gün kayan oturum (HttpOnly, Secure, SameSite=Lax çerez), her formda CSRF anahtarı, e-posta ve IP başına 15 dakikada en fazla 5 hatalı giriş, tüm sorgular giriş yapan işletmeyle sınırlı, tüm çıktılar kaçışlanır, güvenlik başlıkları (CSP vb.), istek gövdesi en fazla 64 KB.
+
 ## Kalıcı depolama (önemli)
 
 Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya **Persistent Storage** ekleyip hedef yolu `/app/data` yapın. Eklenmezse her yeni yayında randevular silinir.
@@ -34,4 +62,5 @@ Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya
 - `src/db.js`: veritabanı
 - `src/whatsapp.js`: WhatsApp API
 - `src/reminders.js`: randevu hatırlatmaları
+- `src/panel/`: işletme sahibi paneli (`router.js` sayfalar, `auth.js` güvenlik, `views.js` HTML, `db.js` panel tabloları)
 - `test/`: testler
