@@ -47,10 +47,9 @@ function textPayload(to, text) {
 
 // Onaylı şablon mesajı (24 saat penceresi dışındaki mesajlar için)
 function templatePayload(to, name, lang, params) {
-  const target = isUserId(to) ? { recipient: to } : { to };
   return {
     messaging_product: "whatsapp",
-    ...target,
+    ...target(to),
     type: "template",
     template: {
       name,
