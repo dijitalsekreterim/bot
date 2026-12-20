@@ -249,3 +249,13 @@ test("saat listesinde yazılan sayı: '15' saat olarak okunur, liste numarası o
   const r = e.say("15");
   assert.match(r, /Randevu özeti[\s\S]*15:00/);
 });
+
+test("staffWorksAt: öğleden sonraki saatlerde de o günün programı kullanılır (ertesi gün değil)", () => {
+  const e = setup({ staff: [{ name: "Ahmet", offWeekdays: [2] }, { name: "Mehmet", offWeekdays: [3] }] });
+  const ahmet = staffMod.getStaff(e.db, e.business.id, e.ids.Ahmet);
+  const mehmet = staffMod.getStaff(e.db, e.business.id, e.ids.Mehmet);
+  for (const hm of ["09:00", "11:30", "12:00", "15:00", "18:30"]) {
+    assert.equal(staffMod.staffWorksAt(ahmet, e.biz(), T(hm), T(hm) + 30 * 60000), false, `Ahmet salı ${hm}`);
+    assert.equal(staffMod.staffWorksAt(mehmet, e.biz(), T(hm), T(hm) + 30 * 60000), true, `Mehmet salı ${hm}`);
+  }
+});

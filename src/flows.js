@@ -347,6 +347,13 @@ const sendTarget = (ctx) => db_.getCustomerPhone(ctx.db, ctx.business.id, ctx.cu
 function confirm(ctx, sel) {
   const r = resolve(ctx, sel);
   if (!r.service || r.day == null || !r.name) return formScreen(ctx, sel, { warn: "Lütfen tüm alanları doldurun." });
+  // Aynı formdan aynı onay isteği tekrar gelirse (Meta yeniden denemesi, çift dokunma) ikinci randevu açılmaz:
+  // ilk isteğin randevusu hâlâ duruyorsa başarı olarak döner.
+  const doneKey = `${r.service.id}|${sel.personel}|${sel.tarih}|${sel.saat}`;
+  const prev = ctx.confirmed && ctx.confirmed(doneKey);
+  if (prev && ctx.db.prepare("SELECT 1 FROM appointments WHERE id = ? AND business_id = ? AND status = 'confirmed'").get(prev, ctx.business.id)) {
+    return { screen: "SUCCESS", data: { extension_message_response: { params: { flow_token: ctx.flowToken, randevu: String(prev) } } } };
+  }
   if (overLimit(ctx)) return formScreen(ctx, sel);
   const startMs = pickedSlot(r, sel.saat);
   const fail = "Üzgünüm, bu saat az önce doldu. Sol üstteki geri okuyla dönüp başka bir saat seçin.";
@@ -369,6 +376,7 @@ function confirm(ctx, sel) {
     ...staffPart,
   });
   if (!id) return summaryScreen(ctx, r, startMs, { error: fail });
+  if (ctx.markConfirmed) ctx.markConfirmed(doneKey, id);
   notify.emit(db, { type: "booked", businessId: business.id, appointmentId: id, source: "bot", nowMs });
   db_.saveSession(db, business.id, ctx.customerKey, "menu", {}, nowMs); // sohbet akışı baştan başlar
   const row = db.prepare("SELECT a.staff_id, s.name AS staff_name FROM appointments a LEFT JOIN staff s ON s.id = a.staff_id AND s.business_id = a.business_id WHERE a.id = ?").get(id);
@@ -436,6 +444,16 @@ function createEndpoint(opts) {
     if (lastSel.size > 5000) lastSel.delete(lastSel.keys().next().value);
     lastSel.set(token, { sel, t: now() });
   };
+  // Onaylanan randevular (token + seçim başına, 1 saat): tekrar gelen onay isteği yeni randevu açmasın
+  const confirmedMap = new Map();
+  const markConfirmed = (token, k, id) => {
+    if (confirmedMap.size > 5000) confirmedMap.delete(confirmedMap.keys().next().value);
+    confirmedMap.set(`${token}|${k}`, { id, t: now() });
+  };
+  const confirmedId = (token, k) => {
+    const v = confirmedMap.get(`${token}|${k}`);
+    return v && now() - v.t < 3600 * 1000 ? v.id : null;
+  };
   const recall = (token) => {
     const v = lastSel.get(token);
     return v && now() - v.t < 3600 * 1000 ? v.sel : null;
@@ -478,6 +496,8 @@ function createEndpoint(opts) {
         log,
         lastSel: recall(payload.flow_token),
         remember: (sel) => remember(payload.flow_token, sel),
+        confirmed: (k) => confirmedId(payload.flow_token, k),
+        markConfirmed: (k, id) => markConfirmed(payload.flow_token, k, id),
       };
       // Askıdaki / denemesi biten işletme: form açılır ama randevu alınmaz
       if (opts.isBlocked && opts.isBlocked(business, ctx.nowMs)) {
