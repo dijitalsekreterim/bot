@@ -26,6 +26,7 @@ const DEMO_PHONE_NUMBER_ID = process.env.DEMO_PHONE_NUMBER_ID || "";
 const db = db_.openDb();
 reminders.migrate(db);
 notify.migrate(db);
+require("./src/bizinfo").migrate(db);
 if (DEMO_PHONE_NUMBER_ID) db_.seedDemoBusiness(db, DEMO_PHONE_NUMBER_ID);
 // İşletme sahibine WhatsApp bildirimleri (yeni randevu, iptal, günlük özet)
 notify.configure({
