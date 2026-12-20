@@ -1,5 +1,6 @@
 // WhatsApp Cloud API: mesaj gönderme ve imza kontrolü
 const crypto = require("crypto");
+const { isInteractive, interactiveObject } = require("./interactive");
 
 const GRAPH_VERSION = process.env.GRAPH_VERSION || "v25.0";
 
@@ -86,8 +87,19 @@ function ctaReply(body, button, url) {
 
 const isCta = (r) => r && typeof r === "object" && typeof r.url === "string" && /^https:\/\//.test(r.url) && r.button;
 
-// text: düz metin ya da ctaReply nesnesi. Düğme gönderilemezse (eski istemci vb.) düz metne düşer.
+// Liste / cevap düğmeli mesaj (src/interactive.js buttonsReply, listReply)
+function interactivePayload(to, reply) {
+  return { messaging_product: "whatsapp", ...target(to), type: "interactive", interactive: interactiveObject(reply) };
+}
+
+// text: düz metin, ctaReply ya da buttonsReply/listReply nesnesi.
+// Düğme/liste gönderilemezse (eski istemci, Meta hatası vb.) toString() ile düz metne düşer.
 async function sendText(token, phoneNumberId, to, text) {
+  if (isInteractive(text)) {
+    const ok = await postMessage(token, phoneNumberId, interactivePayload(to, text));
+    if (ok) return ok;
+    return postMessage(token, phoneNumberId, textPayload(to, String(text)));
+  }
   if (isCta(text)) {
     const ok = await postMessage(token, phoneNumberId, ctaPayload(to, text));
     if (ok) return ok;
@@ -127,10 +139,13 @@ function extractMessages(payload) {
       };
       for (const m of v.messages || []) {
         let text = null;
+        let replyId = null;
         if (m.type === "text") text = m.text && m.text.body;
         else if (m.type === "interactive") {
           const i = m.interactive || {};
-          text = (i.button_reply && i.button_reply.title) || (i.list_reply && i.list_reply.title) || null;
+          const r = i.button_reply || i.list_reply || null;
+          text = (r && r.title) || null;
+          replyId = (r && r.id) || null; // akış seçimi id ile eşleştirir (başlığa güvenmez)
         } else if (m.type === "button") text = m.button && m.button.text;
         // Gönderen: Meta bazen telefon (from/wa_id), bazen sadece kullanıcı kimliği (from_user_id/user_id) yollar.
         // Müşteriyi hep aynı anahtarla tanımak için kullanıcı kimliği varsa o, yoksa telefon kullanılır.
@@ -141,11 +156,11 @@ function extractMessages(payload) {
         const sendTo = phone || userId; // cevap: telefon biliniyorsa telefona
         // Sadece alan adları (değerler değil): biçim değişirse kayıtlarda görebilmek için
         const debugShape = `mesaj[${Object.keys(m).join(",")}] kişiler[${contacts.map((c) => Object.keys(c).join("+")).join(";")}]`;
-        out.push({ id: m.id, phoneNumberId, from, phone, userId, sendTo, name: nameOf(from) || (only && only.profile && only.profile.name) || null, type: m.type, text, debugShape });
+        out.push({ id: m.id, phoneNumberId, from, phone, userId, sendTo, name: nameOf(from) || (only && only.profile && only.profile.name) || null, type: m.type, text, replyId, debugShape });
       }
     }
   }
   return out;
 }
 
-module.exports = { log, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload, ctaPayload, ctaReply, isCta };
+module.exports = { log, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload, ctaPayload, ctaReply, isCta, interactivePayload };

@@ -105,7 +105,7 @@ test("ayar doğrulama: onay kutuları, boş numara, hatalı numara", () => {
 // ---- Olaylar
 test("müşteri bottan randevu alınca sahibe bildirim gider (cevabı bekletmeden)", async () => {
   const { sender, say } = setup();
-  for (const m of ["1", "1", "1", "2"]) say(m); // Saç kesimi, bugün, 09:30
+  for (const m of ["1", "1", "1", "1", "2"]) say(m); // Saç kesimi, bugün, Sabah, 09:30
   const r = say("1");
   assert.match(r, /Randevunuz oluşturuldu/);
   assert.equal(sender.sent.length, 0); // arka planda gönderilir
@@ -116,7 +116,7 @@ test("müşteri bottan randevu alınca sahibe bildirim gider (cevabı bekletmede
 
 test("müşteri bottan iptal edince sahibe bildirim gider", async () => {
   const { sender, say } = setup();
-  for (const m of ["1", "1", "1", "1", "1"]) say(m);
+  for (const m of ["1", "1", "1", "1", "1", "1"]) say(m);
   await notify.flush();
   sender.sent.length = 0;
   say("3");
@@ -129,7 +129,7 @@ test("müşteri bottan iptal edince sahibe bildirim gider", async () => {
 
 test("ayar kapalıysa ya da numara yoksa bildirim gitmez", async () => {
   const { db, bid, sender, say } = setup({ settings: { notify_new: false } });
-  for (const m of ["1", "1", "1", "1", "1"]) say(m);
+  for (const m of ["1", "1", "1", "1", "1", "1"]) say(m);
   await notify.flush();
   assert.equal(sender.sent.length, 0);
   notify.saveSettings(db, bid, { notify_phone: null, notify_cancel: true }, NOW);
@@ -141,7 +141,7 @@ test("ayar kapalıysa ya da numara yoksa bildirim gitmez", async () => {
 test("gönderici hata fırlatsa da bot cevabı etkilenmez, hata maskeli kaydedilir", async () => {
   const { say, logs } = setup();
   notify.configure({ sender: { text: async () => { throw new Error("ağ hatası"); }, template: async () => false } });
-  for (const m of ["1", "1", "1", "1"]) say(m);
+  for (const m of ["1", "1", "1", "1", "1"]) say(m);
   assert.match(say("1"), /Randevunuz oluşturuldu/);
   await notify.flush();
   assert.ok(logs.some((l) => /gönderilemedi.*ağ hatası/.test(l)));

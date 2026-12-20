@@ -2,6 +2,20 @@
 
 WhatsApp Cloud API üzerinden çalışan randevu botu. Müşteri yazar; bot hizmet, gün ve boş saat sorar, onaylanınca randevuyu kaydeder. Çakışan randevuya izin vermez, müşteri kendi randevularını görüp iptal edebilir.
 
+## Düğme ve liste mesajları
+
+Bot seçenekleri WhatsApp etkileşimli mesajlarıyla gönderir; müşteri dokunarak seçer. Yazarak cevap vermek de aynen çalışır: numara ("2"), serbest metin ("yarın 15:00", "Ahmet usta").
+
+- Ana menü: düğmeler "Randevu al", "Randevularım", "İptal".
+- Hizmet: liste (satırda süre ve fiyat). 10'dan fazla hizmette 9 hizmet + "Diğer hizmetler".
+- Personel (seçtirme açık ve en az 2 kişi): 2 kişide düğmeler [Ad1, Ad2, Farketmez], 3 ve üzerinde liste (son satır "Farketmez").
+- Gün: liste ("Yarın · 21 Ara Pzt", "8 boş saat"), en fazla 10 satır; fazlası "Sonraki günler".
+- Saat: o gün 10 veya daha az boş saat varsa doğrudan liste; fazlaysa önce "Sabah / Öğle / Akşam" düğmeleri (12:00 öncesi, 12:00–17:00, 17:00 sonrası; sadece boş saati olanlar). Dilimde 10'dan fazla saat varsa 9 saat + "Daha sonraki saatler".
+- Onay: "✅ Onayla", "Başka saat", "Vazgeç". Randevularım: liste → "İptal et" / "Geri" → "Evet, iptal et" / "Hayır".
+- Bilinmeyen mesaj ve SSS cevabından sonra (menüdeyken) "Randevu al" / "Menü".
+
+Seçim id ile eşleştirilir, düğme yazısına güvenilmez. Gösterilen seçeneklerin id'leri sırasıyla oturuma yazılır; "2" yazmak ikinci seçeneğe dokunmakla aynıdır. Eski bir mesajdaki seçenek (ör. değişmiş bir özetin "Onayla" düğmesi) kabul edilmez. Etkileşimli mesaj gönderilemezse aynı içerik numaralı düz metin olarak gider. Yardımcılar: `src/interactive.js` (`buttonsReply`, `listReply`).
+
 ## Ortam değişkenleri (Coolify → Environment Variables)
 
 Gizli bilgiler koda yazılmaz:
@@ -63,7 +77,7 @@ Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı
 
 - **Personel yoksa** her şey eskisi gibi: tek takvim, işletme saatleri.
 - **Personel varsa** boş saatler ve çakışma personel bazında hesaplanır: aynı saatte farklı personele ayrı randevu alınabilir, aynı personele alınamaz. Kontrol ve kayıt tek işlemde yapılır, eşzamanlı isteklerde çift randevu oluşmaz. Personel eklenmeden önce alınmış (personelsiz) randevular o saatte tüm personeli meşgul sayar.
-- **"Müşteriye personel seçtir"** (varsayılan kapalı): kapalıyken bot personel sormaz, randevu o saatte boş olan ve hizmeti yapan bir personele otomatik verilir; müşteri bir ad yazarsa ve o kişi boşsa ona verilir. Açıkken (en az 2 aktif personel varsa) bot sektöre göre sorar (ör. "Hangi kuaförümüzden hizmet almak istersiniz?"), altında numaralı liste ve "Farketmez" seçeneği olur. Soru metni panelden değiştirilebilir; boşsa sektörün varsayılanı kullanılır.
+- **"Müşteriye personel seçtir"** (varsayılan kapalı): kapalıyken bot personel sormaz, randevu o saatte boş olan ve hizmeti yapan bir personele otomatik verilir; müşteri bir ad yazarsa ve o kişi boşsa ona verilir. Açıkken (en az 2 aktif personel varsa) bot sektöre göre sorar (ör. "Hangi kuaförümüzden hizmet almak istersiniz?"), altında personel düğmeleri ya da listesi ve "Farketmez" seçeneği olur. Soru metni panelden değiştirilebilir; boşsa sektörün varsayılanı kullanılır.
 - Bot "Ahmet", "ahmetle", "Ahmet'e", "Ahmet Bey", "Ayşe Hanım", yazım hatalı adlar ve "yarın 3'te Ahmet'e saç kesimi" gibi tek mesajı anlar; "usta, abi, abla, bey, hanım, hoca, doktor, dr" gibi hitaplar yok sayılır.
 - Onay özeti, hatırlatma, sahip bildirimi, günlük özet ve panel listesi personel adını unvansız gösterir (ör. "Saç kesimi · Ahmet"). Panel randevu listesinde personele göre filtre, elle randevu ekranında personel seçimi vardır.
 
@@ -83,6 +97,7 @@ Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya
 - `src/slots.js`: boş saat hesaplama
 - `src/db.js`: veritabanı
 - `src/whatsapp.js`: WhatsApp API
+- `src/interactive.js`: düğme ve liste mesajları (Meta sınırları, sayfalama, düz metin yedeği)
 - `src/reminders.js`: randevu hatırlatmaları
 - `src/staff.js`: personel, personel ayarları ve çalışma saatleri
 - `src/panel/`: işletme sahibi paneli (`router.js` sayfalar, `auth.js` güvenlik, `views.js` HTML, `db.js` panel tabloları)

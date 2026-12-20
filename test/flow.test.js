@@ -37,6 +37,9 @@ test("baştan sona randevu alma", () => {
   assert.match(say("1"), /Saç kesimi \(30 dk, 300 TL\)/);
   const days = say("1");
   assert.match(days, /1\. 21 Ara Pzt/);
+  // 20 boş saat: önce zaman dilimi düğmeleri
+  const bands = say("1");
+  assert.match(bands, /1\. Sabah \(6 boş saat\)\n2\. Öğle \(10 boş saat\)\n3\. Akşam \(4 boş saat\)/);
   const times = say("1");
   // en erken: 08:00 + 60 dk = 09:00, açılış 09:00
   assert.match(times, /1\. 09:00/);
@@ -51,7 +54,7 @@ test("baştan sona randevu alma", () => {
 
 test("dolu saat başkasına gösterilmez ve çakışma engellenir", () => {
   const { db, business, say } = setup();
-  for (const m of ["1", "1", "1", "1", "1"]) say(m); // Ali 09:00 alır
+  for (const m of ["1", "1", "1", "1", "1", "1"]) say(m); // Ali 09:00 alır
   const service = db_.getServices(db, business.id)[0];
   const slots = freeSlotsForDay(db, business, service, startOfLocalDay(NOW), NOW).map(fmtTime);
   assert.ok(!slots.includes("09:00"));
@@ -73,7 +76,7 @@ test("dolu saat başkasına gösterilmez ve çakışma engellenir", () => {
 test("iki kişi aynı saati seçerse ikincisine 'az önce doldu' denir", () => {
   const { say } = setup();
   const A = "905551111111", B = "905552222222";
-  for (const m of ["1", "1", "1", "1"]) { say(m, A); say(m, B); } // ikisi de 09:00 özetinde
+  for (const m of ["1", "1", "1", "1", "1"]) { say(m, A); say(m, B); } // ikisi de 09:00 özetinde
   assert.match(say("1", A), /oluşturuldu/);
   assert.match(say("1", B), /az önce doldu/);
 });
@@ -88,7 +91,7 @@ test("pazar günü kapalı, gün listesinde yok", () => {
 
 test("randevularım ve iptal", () => {
   const { say } = setup();
-  for (const m of ["1", "1", "1", "1", "1"]) say(m);
+  for (const m of ["1", "1", "1", "1", "1", "1"]) say(m);
   assert.match(say("2"), /21 Aralık Pazartesi 09:00 - Saç kesimi/);
   assert.match(say("3"), /Hangi randevuyu iptal/);
   assert.match(say("1"), /iptal edilsin mi/);
@@ -111,7 +114,7 @@ test("30 dk sessizlikten sonra oturum sıfırlanır", () => {
 
 test("müşteri başına aktif randevu sınırı", () => {
   const { say } = setup();
-  for (let i = 0; i < 3; i++) for (const m of ["1", "1", "1", "1", "1"]) say(m);
+  for (let i = 0; i < 3; i++) for (const m of ["1", "1", "1", "1", "1", "1"]) say(m);
   assert.match(say("1"), /daha fazla alınamıyor/);
 });
 
@@ -175,7 +178,7 @@ test("hem telefon hem kimlik gelirse anahtar kimlik, cevap telefona gider", () =
 test("telefonla açılan randevu, kimlik öğrenilince aynı müşteriye taşınır", () => {
   const { db, business, say } = setup();
   say("merhaba", "905301");
-  say("1", "905301"); say("1", "905301"); say("1", "905301");
+  say("1", "905301"); say("1", "905301"); say("1", "905301"); say("1", "905301");
   const r = say("1", "905301");
   if (/onayla/i.test(r)) say("onayla", "905301");
   const before = db.prepare("SELECT COUNT(*) AS n FROM appointments WHERE customer_phone = '905301'").get().n;

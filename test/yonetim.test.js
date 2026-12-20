@@ -489,7 +489,7 @@ test("bot: askıdaki / iptal / denemesi biten işletmenin müşterisine kibar ce
   const id = db_.seedDemoBusiness(db, "555", "Salon");
   const msg = { from: "905551112233", name: "Ali", text: "merhaba" };
   const biz = () => db_.getBusinessByPhoneNumberId(db, "555");
-  assert.match(yon.inboundReplies(db, biz(), msg, NOW)[0], /Salon randevu asistanıyım/);
+  assert.match(String(yon.inboundReplies(db, biz(), msg, NOW)[0]), /Salon randevu asistanıyım/);
   for (const [status, trial] of [["askida", null], ["iptal", null], ["deneme", NOW - 1]]) {
     db.prepare("UPDATE businesses SET status = ?, trial_ends_ms = ? WHERE id = ?").run(status, trial, id);
     assert.deepEqual(yon.inboundReplies(db, biz(), msg, NOW), ["Şu anda online randevu alınamıyor, lütfen işletmeyi arayın."], status);
@@ -497,7 +497,7 @@ test("bot: askıdaki / iptal / denemesi biten işletmenin müşterisine kibar ce
   }
   // deneme süresi dolmadıysa normal akış
   db.prepare("UPDATE businesses SET status = 'deneme', trial_ends_ms = ? WHERE id = ?").run(NOW + HOUR, id);
-  assert.match(yon.inboundReplies(db, biz(), { ...msg, text: "1" }, NOW)[0], /Hangi hizmet/);
+  assert.match(String(yon.inboundReplies(db, biz(), { ...msg, text: "1" }, NOW)[0]), /Hangi hizmet/);
   // engellenen mesajda oturum değişmez, akış çalışmaz
   db.prepare("UPDATE businesses SET status = 'askida' WHERE id = ?").run(id);
   const before = db_.getSession(db, id, msg.from);

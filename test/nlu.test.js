@@ -131,7 +131,7 @@ test("gerçek mesajlar: randevu almak istiyorum → saç kesimi → 25 → 15 �
   const env = setup();
   assert.match(env.say("Randevu almak istiyorum"), /Hangi hizmet/);
   assert.match(env.say("Saç kesimi"), /Saç kesimi için hangi gün/);
-  assert.match(env.say("25"), /25 Aralık Cuma için boş saatler/); // gün listesinde 25 yok: tarih olarak anlaşılır
+  assert.match(env.say("25"), /25 Aralık Cuma için 20 boş saat var/); // gün listesinde 25 yok: tarih olarak anlaşılır
   assert.match(env.say("15"), /Randevu özeti[\s\S]*15:00/); // 8-23 arası tek sayı boş bir saate denk geliyorsa saat olarak okunur
   assert.match(env.say("Emin misin"), /Evet 🙂.*boş/);
   assert.match(env.say("Evet"), /Randevunuz oluşturuldu/);
@@ -154,7 +154,7 @@ test("tek mesajla randevu onay özetine gider", () => {
   assert.match(env.say("evet"), /oluşturuldu/);
   assert.match(setup().say("sakal öğleden sonra 3 cuma"), /Saç \+ sakal[\s\S]*25 Aralık Cuma[\s\S]*15:00/);
   assert.match(setup().say("saç kesimi haftaya salı 10 buçuk"), /29 Aralık Salı[\s\S]*10:30/);
-  assert.match(setup().say("boya yarın"), /22 Aralık Salı için boş saatler/);
+  assert.match(setup().say("boya yarın"), /22 Aralık Salı için 18 boş saat var/);
 });
 
 test("belirsiz hizmet numaralı seçenek sunar ve gün/saat korunur", () => {
@@ -200,8 +200,9 @@ test("numaralı eski yol çalışmaya devam eder", () => {
   env.say("merhaba");
   assert.match(env.say("1"), /Hangi hizmet/);
   assert.match(env.say("3"), /Boya için hangi gün/);
-  assert.match(env.say("2"), /22 Aralık Salı için boş saatler/);
-  assert.match(env.say("1"), /09:00/);
+  assert.match(env.say("2"), /22 Aralık Salı için 18 boş saat var[\s\S]*1\. Sabah/);
+  assert.match(env.say("1"), /22 Aralık Salı için boş saatler:\n\n1\. 09:00/);
+  assert.match(env.say("1"), /Randevu özeti[\s\S]*09:00/);
   assert.match(env.say("1"), /oluşturuldu/);
   assert.match(env.say("2"), /Yaklaşan randevularınız/);
   env.say("3");
@@ -231,7 +232,7 @@ test("SSS randevu alırken akışı bozmaz", () => {
   const { say } = setup({ address: "Test adres" });
   say("saç kesimi");
   assert.match(say("adresiniz neresi"), /Test adres[\s\S]*Kaldığımız yerden/);
-  assert.match(say("yarın"), /22 Aralık Salı için boş saatler/);
+  assert.match(say("yarın"), /22 Aralık Salı için 20 boş saat var/);
 });
 
 test("bilinmeyen mesaj: ilkinde menü, tekrarda kısa ipucu", () => {
@@ -239,8 +240,9 @@ test("bilinmeyen mesaj: ilkinde menü, tekrarda kısa ipucu", () => {
   const first = say("asdf qwe");
   assert.match(first, /anlayamadım[\s\S]*1\. Randevu al/i);
   const second = say("zzz");
-  assert.doesNotMatch(second, /1\. Randevu al/);
-  assert.match(second, /menü/);
+  assert.match(second, /^Anlayamadım 🙂 "randevu"/); // tekrarda kısa ipucu (altında yine düğmeler)
+  assert.match(second, /1\. Randevu al\n2\. Menü/);
+  assert.doesNotMatch(second, /çalışma saatlerini/);
   assert.match(say("menü"), /1\. Randevu al/);
 });
 

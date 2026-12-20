@@ -42,22 +42,23 @@ test("personelsiz işletme: akış eskisi gibi, soru yok, staff_id boş", () => 
   say("merhaba");
   const r = say("1");
   assert.doesNotMatch(r, /Farketmez|hizmet almak/);
-  say("1");
-  say("1");
-  say("1");
+  say("1"); // gün
+  say("1"); // Sabah
+  say("1"); // 09:00
+  say("1"); // özet
   assert.match(say("1"), /Randevunuz oluşturuldu/);
   assert.equal(appts()[0].staff_id, null);
 });
 
 test("ayar kapalı (varsayılan), çok personel: soru sorulmaz, boş personele otomatik atanır, aynı saate iki randevu", () => {
   const { say, appts, ids } = setup({ staff: TWO });
-  for (const m of ["merhaba", "1", "1", "1", "1"]) assert.doesNotMatch(say(m), /Farketmez/);
+  for (const m of ["merhaba", "1", "1", "1", "1", "1"]) assert.doesNotMatch(say(m), /Farketmez/);
   const ok = say("1");
   assert.match(ok, /Randevunuz oluşturuldu/);
   assert.match(ok, /👤 Ahmet/);
   // ikinci müşteri aynı saati (09:00) yine alabilir, Mehmet'e atanır
   const p2 = "905550000002";
-  for (const m of ["merhaba", "1", "1"]) say(m, p2);
+  for (const m of ["merhaba", "1", "1", "1"]) say(m, p2);
   const times = say("1", p2);
   assert.match(times, /1\. 09:00/);
   say("1", p2);
@@ -68,7 +69,7 @@ test("ayar kapalı (varsayılan), çok personel: soru sorulmaz, boş personele o
   assert.deepEqual(a.map((x) => x.staff_id).sort(), [ids.Ahmet, ids.Mehmet].sort());
   // üçüncü müşteriye 09:00 artık gösterilmez
   const p3 = "905550000003";
-  for (const m of ["merhaba", "1", "1"]) say(m, p3);
+  for (const m of ["merhaba", "1", "1", "1"]) say(m, p3);
   assert.doesNotMatch(say("1", p3), /1\. 09:00/);
 });
 
@@ -109,7 +110,7 @@ test("sektöre göre varsayılan sorular ve özel soru metni", () => {
 
 test("ayar açık ama 1 aktif personel: soru sorulmaz, o personele atanır", () => {
   const { say, appts, ids } = setup({ staff: [{ name: "Ahmet" }, { name: "Mehmet", active: false }], ask: true });
-  for (const m of ["merhaba", "1", "1", "1"]) assert.doesNotMatch(say(m), /Farketmez/);
+  for (const m of ["merhaba", "1", "1", "1", "1"]) assert.doesNotMatch(say(m), /Farketmez/);
   assert.match(say("1"), /👤 Ahmet/);
   say("1");
   assert.equal(appts()[0].staff_id, ids.Ahmet);
@@ -121,6 +122,7 @@ test("ayar açık: personel seçimi, özet ve onayda isim, seçilen personele ka
   say("1");
   say("1");
   assert.match(say("2"), /hangi gün/);
+  assert.match(say("1"), /Mehmet için 20 boş saat var/);
   const times = say("1");
   assert.match(times, /Mehmet için boş saatler/);
   const sum = say("1");
@@ -200,6 +202,7 @@ test("hizmeti yapamayan personel listede yok; tek uygun personel varsa soru soru
   say("1");
   say("1");
   say("1");
+  say("1");
   assert.equal(appts()[0].staff_id, ids.Ahmet);
 });
 
@@ -233,6 +236,7 @@ test("seçim sorusunda isimle ve hitapla cevap; onay adımında personel değiş
   say("1");
   say("1");
   say("Mehmet olsun");
+  say("1");
   say("1");
   assert.match(say("1"), /👤 Mehmet/);
   const sw = say("Ahmet usta olsun");

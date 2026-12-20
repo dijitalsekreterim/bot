@@ -3,14 +3,14 @@
 // Serbest Türkçe metin src/nlu.js ile anlaşılır; numaralı seçimler eskisi gibi çalışır.
 const db_ = require("./db");
 const nlu = require("./nlu");
-const { freeSlotsForDay, availableDays, staffCandidatesAt } = require("./slots");
+const { freeSlotsForDay, staffCandidatesAt } = require("./slots");
 const staffMod = require("./staff");
 const { ctaReply } = require("./whatsapp");
+const { buttonsReply, listReply, paginate } = require("./interactive");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate, fmtDateShort } = require("./time");
 const notify = require("./notify");
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
-const MAX_SLOTS_SHOWN = 20;
 const FAQ_HINT = "Randevu için 'randevu' yazabilirsiniz.";
 
 const S = {
@@ -22,6 +22,8 @@ const S = {
   CONFIRM: "confirm",
   CANCEL_PICK: "cancel_pick",
   CANCEL_CONFIRM: "cancel_confirm",
+  MINE: "my_appts",
+  MINE_ACT: "my_appt_action",
 };
 const BOOKING_STATES = new Set([S.SERVICE, S.STAFF, S.DAY, S.TIME, S.CONFIRM]);
 
@@ -39,18 +41,75 @@ function pickNumber(text) {
   return m ? Number(m[1]) : null;
 }
 
-function numbered(items) {
-  return items.map((x, i) => `${i + 1}. ${x}`).join("\n");
+// ---- Seçenekler (WhatsApp düğme / liste)
+// Her seçeneğin bir id'si vardır; gösterilen seçeneklerin id'leri sırasıyla oturuma "opts" olarak yazılır.
+// Müşteri dokunursa id gelir, "2" yazarsa opts[1] kullanılır; ikisi de aynı yoldan işlenir.
+// Serbest yazı ("yarın 15:00", "Ahmet usta") eskisi gibi src/nlu.js ile anlaşılır.
+const MENU_BUTTONS = [
+  { id: "m:book", title: "Randevu al" },
+  { id: "m:mine", title: "Randevularım" },
+  { id: "m:cancel", title: "İptal", text: "Randevu iptal" },
+];
+const BACK_BUTTONS = [
+  { id: "go:book", title: "Randevu al" },
+  { id: "go:menu", title: "Menü" },
+];
+// Her durumda geçerli seçimler (eski bir mesajdaki düğmeye basılsa da çalışır)
+const GLOBAL_IDS = new Set(["m:book", "m:mine", "m:cancel", "go:book", "go:menu"]);
+const MENU_HINT = 'Numarayı yazmanız yeterli. İstediğiniz an "menü" yazarak başa dönebilirsiniz.';
+
+// Saat seçiminde zaman dilimleri (düğmeler)
+const BANDS = {
+  sabah: { label: "Sabah", from: 0, to: 12 },
+  ogle: { label: "Öğle", from: 12, to: 17 },
+  aksam: { label: "Akşam", from: 17, to: 24 },
+};
+const inBand = (ms, b) => {
+  const h = localParts(ms).hour;
+  return h >= BANDS[b].from && h < BANDS[b].to;
+};
+
+// "svc:12" -> 12 ; eşleşmezse null
+function idNum(pick, prefix) {
+  if (typeof pick !== "string" || !pick.startsWith(prefix)) return null;
+  const v = Number(pick.slice(prefix.length));
+  return Number.isSafeInteger(v) ? v : null;
 }
 
-const MENU_LIST = `1. Randevu al\n2. Randevularım\n3. Randevu iptal`;
+// Cevabı gönderir ve gösterilen seçenekleri oturuma yazar
+function show(ctx, state, data, reply) {
+  ctx.save(state, { ...data, opts: reply.options });
+  return [reply];
+}
 
-function menuText(business) {
-  return (
-    `Merhaba! 👋 ${business.name} randevu asistanıyım.\n\n` +
-    `${MENU_LIST}\n\n` +
-    `Numarayı yazmanız yeterli. İstediğiniz an "menü" yazarak başa dönebilirsiniz.`
-  );
+function menuReply(ctx, prefix = "", { greet = true } = {}) {
+  const body = prefix + (greet ? `Merhaba! 👋 ${ctx.business.name} randevu asistanıyım. Size nasıl yardımcı olabilirim?` : "Başka bir konuda yardımcı olabilir miyim?");
+  return show(ctx, S.MENU, {}, buttonsReply(body, MENU_BUTTONS, { hint: MENU_HINT }));
+}
+
+// Bu sürümden önce kaydedilmiş oturumlarda "opts" yok: numaralar eski listelerden çıkarılır
+function legacyOpts(state, d) {
+  switch (state) {
+    case S.SERVICE: return (d.serviceIds || []).map((id) => `svc:${id}`);
+    case S.STAFF: return [...(d.staffIds || []).map((id) => `stf:${id}`), "stf:any"];
+    case S.DAY: return (d.days || []).map((ms) => `day:${ms}`);
+    case S.TIME: return (d.slots || []).map((ms) => `t:${ms}`);
+    case S.CONFIRM: return d.startMs ? [`cf:yes:${d.startMs}`, "cf:other"] : [];
+    case S.CANCEL_PICK: return (d.ids || []).map((id) => `cx:${id}`);
+    case S.CANCEL_CONFIRM: return d.id ? [`cc:yes:${d.id}`, "cc:no"] : [];
+    default: return [];
+  }
+}
+
+function globalPick(ctx) {
+  switch (ctx.pick) {
+    case "m:book":
+    case "go:book": return startBooking(ctx);
+    case "m:mine": return listMine(ctx);
+    case "m:cancel": return startCancel(ctx);
+    case "go:menu": return menuReply(ctx);
+    default: return null;
+  }
 }
 
 function handleMessage(db, args) {
@@ -62,27 +121,39 @@ function handleMessage(db, args) {
   }
 }
 
-function handle(db, { business, phone, name, text, nowMs }) {
-  const msg = nlu.analyze(text);
+// replyId: müşteri bir düğmeye / liste satırına dokunduysa o seçeneğin id'si (başlığa güvenilmez)
+function handle(db, { business, phone, name, text, replyId = null, nowMs }) {
+  const tapped = replyId != null && String(replyId) !== "";
+  const msg = nlu.analyze(tapped ? "" : text);
   let session = db_.getSession(db, business.id, phone);
-  if (!session || nowMs - session.updatedMs > SESSION_TIMEOUT_MS) session = { state: S.MENU, data: {} };
+  const expired = !session || nowMs - session.updatedMs > SESSION_TIMEOUT_MS;
+  if (expired) session = { state: S.MENU, data: {} };
 
   const save = (state, data = {}) => db_.saveSession(db, business.id, phone, state, data, nowMs);
   const data = session.data || {};
-  const ctx = { db, business, phone, name, nowMs, save, data, state: session.state, msg, k: msg.key, n: msg.number, I: msg.intents, st: stOf(data) };
+  const ctx = { db, business, phone, name, nowMs, save, data, state: session.state, msg, k: msg.key, n: msg.number, I: msg.intents, st: stOf(data), pick: null };
+  ctx.opts = Array.isArray(data.opts) ? data.opts : legacyOpts(session.state, data);
+
+  // Seçim: dokunulan id ya da yazılan numaranın karşılığı
+  if (tapped) {
+    const id = String(replyId);
+    if (ctx.opts.includes(id) || GLOBAL_IDS.has(id)) ctx.pick = id;
+    else if (expired) return menuReply(ctx, "Bu seçimin süresi doldu, baştan başlayalım.\n\n", { greet: false });
+    else return ['Bu seçim artık geçerli değil 🙂 Son mesajdaki seçeneklerden seçebilir ya da "menü" yazabilirsiniz.'];
+  } else if (ctx.n != null && ctx.opts[ctx.n - 1]) {
+    ctx.pick = ctx.opts[ctx.n - 1];
+  }
+  const g = globalPick(ctx);
+  if (g) return g;
 
   // Her yerden geçerli komutlar
-  if (ctx.I.menuExact) {
-    save(S.MENU);
-    return [menuText(business)];
-  }
+  if (ctx.I.menuExact) return menuReply(ctx);
   if (ctx.I.vazgecExact) {
-    if (session.state === S.CANCEL_CONFIRM || session.state === S.CANCEL_PICK) {
+    if (session.state === S.CANCEL_CONFIRM || session.state === S.CANCEL_PICK || session.state === S.MINE_ACT) {
       save(S.MENU);
       return ["Tamam, randevunuz duruyor. 👍"];
     }
-    save(S.MENU);
-    return ["Tamam, işlemi bıraktım.\n\n" + menuText(business)];
+    return menuReply(ctx, "Tamam, işlemi bıraktım.\n\n", { greet: false });
   }
 
   switch (session.state) {
@@ -93,6 +164,8 @@ function handle(db, { business, phone, name, text, nowMs }) {
     case S.CONFIRM: return onConfirm(ctx);
     case S.CANCEL_PICK: return onCancelPick(ctx);
     case S.CANCEL_CONFIRM: return onCancelConfirm(ctx);
+    case S.MINE: return onMine(ctx);
+    case S.MINE_ACT: return onMineAct(ctx);
     default: return onMenu(ctx);
   }
 }
@@ -103,8 +176,7 @@ function globalIntents(ctx, { allowBookingCues = false } = {}) {
   if (I.cancel) {
     // Randevu alırken "iptal/vazgeç": işlemi bırak. "Randevumu iptal..." ya da menüden: mevcut randevu iptali.
     if (BOOKING_STATES.has(ctx.state) && !I.existing && !I.reschedule) {
-      ctx.save(S.MENU);
-      return [`Tamam, randevu alma işlemini bıraktım.\n\n${MENU_LIST}`];
+      return menuReply(ctx, "Tamam, randevu alma işlemini bıraktım.\n\n", { greet: false });
     }
     return startCancel(ctx, I.reschedule ? "Randevunuzu değiştirmek için önce mevcut randevuyu iptal edip yeni randevu alabilirsiniz.\n\n" : "");
   }
@@ -115,14 +187,8 @@ function globalIntents(ctx, { allowBookingCues = false } = {}) {
     const r = bookFromText(ctx, { onlyIfCue: true });
     if (r) return r;
   }
-  if (I.menu) {
-    ctx.save(S.MENU);
-    return [menuText(ctx.business)];
-  }
-  if (I.greet) {
-    ctx.save(S.MENU);
-    return [(I.howareyou ? "İyiyim, teşekkürler 😊 " : "") + menuText(ctx.business)];
-  }
+  if (I.menu) return menuReply(ctx);
+  if (I.greet) return menuReply(ctx, I.howareyou ? "İyiyim, teşekkürler 😊 " : "");
   if (I.thanks) {
     return ["Rica ederim 😊 Başka bir konuda yardımcı olabilirsem yazmanız yeterli."];
   }
@@ -154,8 +220,10 @@ function faq(ctx) {
     ctas.forEach((c, i) => out.push(ctaReply(i === ctas.length - 1 ? `${c.body}\n\n${hint}` : c.body, c.button, c.url)));
     return out;
   }
-  const parts = texts;
-  return [`${parts.join("\n\n")}\n\n${hint}`];
+  const body = `${texts.join("\n\n")}\n\n${hint}`;
+  // Menüdeyken cevabın altında "Randevu al" / "Menü" düğmeleri; randevu alırken akış bozulmasın diye düz metin
+  if (ctx.state === S.MENU) return show(ctx, S.MENU, {}, buttonsReply(body, BACK_BUTTONS));
+  return [body];
 }
 
 // ---- Ana menü
@@ -180,9 +248,11 @@ function onMenu(ctx) {
 // Anlaşılamayan mesaj: ilkinde menü, art arda gelirse kısa ipucu
 function unknown(ctx) {
   const count = (ctx.state === S.MENU && ctx.data.unk) || 0;
-  ctx.save(S.MENU, { unk: count + 1 });
-  if (count >= 1) return [`Anlayamadım 🙂 "randevu", "iptal", "fiyat", "adres" ya da "menü" yazabilirsiniz.`];
-  return [`Bunu tam anlayamadım 🙂\n\n${MENU_LIST}\n\nNumarayı yazabilir ya da fiyat, adres, çalışma saatlerini sorabilirsiniz.`];
+  const body =
+    count >= 1
+      ? `Anlayamadım 🙂 "randevu", "iptal", "fiyat", "adres" ya da "menü" yazabilirsiniz.`
+      : `Bunu tam anlayamadım 🙂\n\nRandevu alabilir, randevularınızı görebilir ya da fiyat, adres, çalışma saatlerini sorabilirsiniz.`;
+  return show(ctx, S.MENU, { unk: count + 1 }, buttonsReply(body, BACK_BUTTONS));
 }
 
 // ---- Personel (usta)
@@ -273,10 +343,21 @@ function rawPend(p = {}) {
   return o;
 }
 
+// 2 kişi: düğmeler [Ad1, Ad2, Farketmez]; 3 ve üzeri: liste (son satır "Farketmez")
 function askStaff(ctx, service, list, pend, prefix = "") {
-  ctx.save(S.STAFF, { serviceId: service.id, staffIds: list.map((x) => x.id), pend: rawPend(pend) });
-  const q = staffMod.questionFor(ctx.db, ctx.business);
-  return [prefix + `${q}\n\n${numbered([...list.map(staffMod.label), "Farketmez"])}\n\nNumarasını ya da adını yazabilirsiniz.`];
+  const data = { serviceId: service.id, staffIds: list.map((x) => x.id), pend: rawPend(pend) };
+  const q = prefix + staffMod.questionFor(ctx.db, ctx.business);
+  const hint = "Numarasını ya da adını yazabilirsiniz.";
+  const any = { id: "stf:any", title: "Farketmez", text: "Farketmez" };
+  if (list.length <= 2) {
+    const btns = list.map((x) => ({ id: `stf:${x.id}`, title: x.name, text: staffMod.label(x) }));
+    return show(ctx, S.STAFF, data, buttonsReply(q, [...btns, any], { hint }));
+  }
+  const shown = list.slice(0, 9); // liste en fazla 10 satır; fazlası adıyla yazılabilir
+  const rows = shown.map((x) => ({ id: `stf:${x.id}`, title: x.name, description: x.description || "", text: staffMod.label(x) }));
+  rows.push({ ...any, description: "Uygun olan herhangi biri" });
+  const body = list.length > shown.length ? `${q}\n\nListede olmayan birini adıyla yazabilirsiniz.` : q;
+  return show(ctx, S.STAFF, data, listReply(body, "Personel seç", rows, { hint }));
 }
 
 function onStaff(ctx) {
@@ -284,12 +365,11 @@ function onStaff(ctx) {
   const service = db_.getService(ctx.db, ctx.business.id, serviceId);
   if (!service) return startBooking(ctx);
   const { n } = ctx;
-  const again = () => [`Lütfen listeden bir numara yazın (1-${staffIds.length + 1}) ya da adını yazın.`];
-  if (n) {
-    if (n >= 1 && n <= staffIds.length) return advance(ctx, service, { ...pend, staffId: staffIds[n - 1] });
-    if (n === staffIds.length + 1) return advance(ctx, service, { ...pend, staffAny: true });
-    return again();
-  }
+  const again = () => [`Lütfen listeden bir numara yazın (1-${ctx.opts.length || staffIds.length + 1}) ya da adını yazın.`];
+  if (ctx.pick === "stf:any") return advance(ctx, service, { ...pend, staffAny: true });
+  const sid = idNum(ctx.pick, "stf:");
+  if (sid != null && staffIds.includes(sid)) return advance(ctx, service, { ...pend, staffId: sid });
+  if (n) return again();
   const ps = parseStaff(ctx, ctx.k, { inQuestion: true });
   if (ps.hit) {
     const when = extractWhen(ctx, ps.k);
@@ -353,8 +433,25 @@ function overLimit(ctx) {
   return null;
 }
 
-function serviceLines(services) {
-  return services.map((s) => `${s.name} (${s.duration_min} dk${s.price_text ? ", " + s.price_text : ""})`);
+const serviceLine = (s) => `${s.name} (${s.duration_min} dk${s.price_text ? ", " + s.price_text : ""})`;
+
+// Hizmet listesi: satır başlığı hizmet adı, açıklama "30 dk · 300 TL". 10'dan fazlaysa 9 + "Diğer hizmetler".
+// pool: sayfalanan hizmetlerin id'leri (tüm hizmetler ya da "Hangisini kastettiniz?" adayları)
+function showServices(ctx, services, pend = {}, page = 0, { body = "Hangi hizmet için randevu almak istersiniz?", hint = "" } = {}) {
+  let pg = paginate(services, page);
+  if (!pg.items.length) {
+    page = 0;
+    pg = paginate(services, 0);
+  }
+  const rows = pg.items.map((s) => ({
+    id: `svc:${s.id}`,
+    title: s.name,
+    description: `${s.duration_min} dk${s.price_text ? " · " + s.price_text : ""}`,
+    text: serviceLine(s),
+  }));
+  if (pg.more) rows.push({ id: "svc:more", title: "Diğer hizmetler", description: "Sonraki sayfa", text: "Diğer hizmetler" });
+  const data = { serviceIds: pg.items.map((s) => s.id), pool: services.map((s) => s.id), page, pend, body, hint };
+  return show(ctx, S.SERVICE, data, listReply(body, "Hizmet seç", rows, { hint }));
 }
 
 function startBooking(ctx, pend = {}) {
@@ -365,8 +462,7 @@ function startBooking(ctx, pend = {}) {
     ctx.save(S.MENU);
     return ["Şu an online randevu alınamıyor, lütfen işletmeyi arayın."];
   }
-  ctx.save(S.SERVICE, { serviceIds: services.map((s) => s.id), pend });
-  return [`Hangi hizmet için randevu almak istersiniz?\n\n${numbered(serviceLines(services))}`];
+  return showServices(ctx, services, pend);
 }
 
 // Bugün hâlâ randevu verilebilir mi (çalışma saati açısından)
@@ -408,8 +504,7 @@ function bookFromText(ctx, { onlyIfCue = false } = {}) {
 }
 
 function askAmbiguous(ctx, candidates, pend) {
-  ctx.save(S.SERVICE, { serviceIds: candidates.map((s) => s.id), pend });
-  return [`Hangisini kastettiniz?\n\n${numbered(serviceLines(candidates))}\n\nNumarasını yazmanız yeterli.`];
+  return showServices(ctx, candidates, pend, 0, { body: "Hangisini kastettiniz?", hint: "Numarasını yazmanız yeterli." });
 }
 
 // Hizmet belli; gün/saat biliniyorsa ileri atla, her durumda onay özetiyle biter
@@ -450,9 +545,28 @@ const cleanPend = (p = {}) => {
   return o;
 };
 
-function showDays(ctx, service, prefix = "", pend = {}) {
-  const days = availableDays(ctx.db, ctx.business, service, ctx.nowMs, 7, staffIdOf(ctx));
-  if (!days.length) {
+// Boş saati olan günler ve boş saat sayıları
+function dayList(ctx, service) {
+  const first = startOfLocalDay(ctx.nowMs);
+  const out = [];
+  for (let i = 0; i <= ctx.business.booking_days; i++) {
+    const day = first + i * DAY_MS;
+    const count = freeSlotsForDay(ctx.db, ctx.business, service, day, ctx.nowMs, staffIdOf(ctx)).length;
+    if (count) out.push({ day, count });
+  }
+  return out;
+}
+
+// "Yarın · 21 Ara Pzt", "Bugün · 20 Ara Paz", "23 Ara Çar"
+function dayTitle(ctx, day) {
+  const diff = Math.round((day - startOfLocalDay(ctx.nowMs)) / DAY_MS);
+  const s = fmtDateShort(day);
+  return diff === 0 ? `Bugün · ${s}` : diff === 1 ? `Yarın · ${s}` : s;
+}
+
+function showDays(ctx, service, prefix = "", pend = {}, page = 0) {
+  const all = dayList(ctx, service);
+  if (!all.length) {
     const nm = staffName(ctx, staffIdOf(ctx));
     if (nm && staffInfo(ctx).ask) {
       // Seçilen kişinin boş günü yok: diğerlerine bakılabilsin diye seçimi aç
@@ -462,27 +576,76 @@ function showDays(ctx, service, prefix = "", pend = {}) {
     ctx.save(S.MENU);
     return [prefix + `Önümüzdeki günlerde ${service.name} için boş saat kalmadı. Lütfen daha sonra tekrar deneyin.`];
   }
-  ctx.save(S.DAY, { serviceId: service.id, days, pend: cleanPend(pend), ...ctx.st });
-  return [
-    prefix +
-      `${service.name} için hangi gün uygun?\n\n${numbered(days.map(fmtDateShort))}\n\n` +
-      `Gün numarasını ya da "yarın", "cuma", "25 aralık" gibi yazabilirsiniz.`,
-  ];
+  let pg = paginate(all, page);
+  if (!pg.items.length) {
+    page = 0;
+    pg = paginate(all, 0);
+  }
+  const rows = pg.items.map(({ day, count }) => ({
+    id: `day:${day}`,
+    title: dayTitle(ctx, day),
+    description: `${count} boş saat`,
+    text: `${fmtDateShort(day)} · ${count} boş saat`,
+  }));
+  if (pg.more) rows.push({ id: "day:more", title: "Sonraki günler", text: "Sonraki günler" });
+  const data = { serviceId: service.id, days: pg.items.map((x) => x.day), page, pend: cleanPend(pend), ...ctx.st };
+  return show(
+    ctx,
+    S.DAY,
+    data,
+    listReply(prefix + `${service.name} için hangi gün uygun?`, "Gün seç", rows, {
+      hint: `Gün numarasını ya da "yarın", "cuma", "25 aralık" gibi yazabilirsiniz.`,
+    })
+  );
 }
 
-function showTimes(ctx, service, dayStart, prefix = "", period = null) {
+// 10 veya daha az boş saat: doğrudan liste. Fazlaysa önce "Sabah / Öğle / Akşam" düğmeleri (sadece boş saati olan
+// dilimler); seçilen dilimde 10'dan fazla saat varsa 9 saat + "Daha sonraki saatler".
+// period: müşterinin yazdığı dilim ("akşam", "öğleden sonra"; nlu), band: dokunulan dilim düğmesi.
+function showTimes(ctx, service, dayStart, prefix = "", period = null, { band = null, page = 0 } = {}) {
   const all = freeSlotsForDay(ctx.db, ctx.business, service, dayStart, ctx.nowMs, staffIdOf(ctx));
   if (!all.length) return showDays(ctx, service, prefix + "O gün boş saat kalmadı. ");
+  const who = staffName(ctx, staffIdOf(ctx));
+  const head = `${fmtDate(dayStart)}${who ? ` ${who}` : ""}`;
   let list = all;
   if (period) {
     const f = all.filter((s) => nlu.inPeriod(s, period));
     if (f.length) list = f;
-    else prefix += `${nlu.PERIOD_LABEL[period]} için boş saat yok. `;
+    else {
+      prefix += `${nlu.PERIOD_LABEL[period]} için boş saat yok. `;
+      period = null;
+    }
+  } else if (band && BANDS[band]) {
+    const f = all.filter((s) => inBand(s, band));
+    if (f.length) list = f;
+    else {
+      prefix += `${BANDS[band].label} için boş saat yok. `;
+      band = null;
+    }
+  } else band = null;
+  if (!period && !band && all.length > 10) {
+    const bands = Object.keys(BANDS).filter((b) => all.some((s) => inBand(s, b)));
+    if (bands.length >= 2) {
+      const btns = bands.map((b) => {
+        const c = all.filter((s) => inBand(s, b)).length;
+        return { id: `per:${b}`, title: BANDS[b].label, text: `${BANDS[b].label} (${c} boş saat)` };
+      });
+      const data = { serviceId: service.id, dayStart, slots: all, ...ctx.st };
+      return show(ctx, S.TIME, data, buttonsReply(prefix + `${head} için ${all.length} boş saat var. Hangi zaman dilimi uygun?`, btns, {
+        hint: "Numarasını ya da saati (ör. 14:30) yazabilirsiniz.",
+      }));
+    }
+    band = bands[0] || null;
   }
-  const slots = list.slice(0, MAX_SLOTS_SHOWN);
-  ctx.save(S.TIME, { serviceId: service.id, dayStart, slots, ...ctx.st });
-  const who = staffName(ctx, staffIdOf(ctx));
-  return [prefix + `${fmtDate(dayStart)}${who ? ` ${who}` : ""} için boş saatler:\n\n${numbered(slots.map(fmtTime))}\n\nSaat numarasını ya da saati (ör. 14:30) yazın.`];
+  let pg = paginate(list, page);
+  if (!pg.items.length) {
+    page = 0;
+    pg = paginate(list, 0);
+  }
+  const rows = pg.items.map((ms) => ({ id: `t:${ms}`, title: fmtTime(ms) }));
+  if (pg.more) rows.push({ id: "t:more", title: "Daha sonraki saatler" });
+  const data = { serviceId: service.id, dayStart, slots: pg.items, page, band, period, ...ctx.st };
+  return show(ctx, S.TIME, data, listReply(prefix + `${head} için boş saatler:`, "Saat seç", rows, { hint: "Saat numarasını ya da saati (ör. 14:30) yazın." }));
 }
 
 // Belirli saat istendi: boşsa onay özeti, değilse en yakın 3 boş saat
@@ -504,15 +667,13 @@ function tryTime(ctx, service, dayStart, h, m, prefix = "") {
   else why = `${hhmm} için randevu verilemiyor.`;
 
   const near = nlu.nearestSlots(all, target, 3);
-  ctx.save(S.TIME, { serviceId: service.id, dayStart, slots: near, ...ctx.st });
-  return [
-    prefix + `${fmtDate(dayStart)} ${why} En yakın boş saatler:\n\n${numbered(near.map(fmtTime))}\n\n` +
-      `Numarasını yazın ya da başka bir saat yazın.`,
-  ];
+  const btns = near.map((ms) => ({ id: `t:${ms}`, title: fmtTime(ms) }));
+  return show(ctx, S.TIME, { serviceId: service.id, dayStart, slots: near, ...ctx.st }, buttonsReply(prefix + `${fmtDate(dayStart)} ${why} En yakın boş saatler:`, btns, {
+    hint: "Numarasını yazın ya da başka bir saat yazın.",
+  }));
 }
 
 function confirmSummary(ctx, service, dayStart, startMs, prefix = "") {
-  ctx.save(S.CONFIRM, { serviceId: service.id, dayStart, startMs, ...ctx.st });
   let who = staffName(ctx, staffIdOf(ctx));
   if (!who && ctx.st.staffPrefer != null) {
     // Adı yazılan personel o saatte boş mu? Değilse kime verileceği önceden söylenir.
@@ -521,23 +682,33 @@ function confirmSummary(ctx, service, dayStart, startMs, prefix = "") {
     who = staffName(ctx, first);
     if (first != null && first !== ctx.st.staffPrefer && preferName) prefix += `${preferName} bu saatte dolu, randevu ${who} ile oluşturulacak. `;
   }
-  return [
-    prefix +
-      `Randevu özeti:\n\n` +
-      `📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}\n${who ? `👤 ${who}\n` : ""}\n` +
-      `1. Onayla\n2. Başka saat seç`,
+  const body = prefix + `Randevu özeti:\n\n📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}${who ? `\n👤 ${who}` : ""}`;
+  // Onay düğmesinin id'si saati taşır: eski bir özetteki "Onayla" başka bir saati onaylayamaz
+  const btns = [
+    { id: `cf:yes:${startMs}`, title: "✅ Onayla", text: "Onayla" },
+    { id: "cf:other", title: "Başka saat", text: "Başka saat seç" },
+    { id: "cf:no", title: "Vazgeç" },
   ];
+  return show(ctx, S.CONFIRM, { serviceId: service.id, dayStart, startMs, ...ctx.st }, buttonsReply(body, btns));
 }
 
 function onService(ctx) {
   const ids = ctx.data.serviceIds || [];
   const pend = ctx.data.pend || {};
   const { n } = ctx;
-  if (n) {
-    const service = ids[n - 1] ? db_.getService(ctx.db, ctx.business.id, ids[n - 1]) : null;
-    if (service) return advance(ctx, service, pend);
-    return [`Lütfen listeden bir numara yazın (1-${ids.length}) ya da hizmet adını yazın.`];
+  const again = () => [`Lütfen listeden bir numara yazın (1-${ctx.opts.length || ids.length}) ya da hizmet adını yazın.`];
+  if (ctx.pick === "svc:more") {
+    const pool = (ctx.data.pool || ids).map((id) => db_.getService(ctx.db, ctx.business.id, id)).filter(Boolean);
+    if (!pool.length) return startBooking(ctx, pend);
+    return showServices(ctx, pool, pend, (ctx.data.page || 0) + 1, { body: ctx.data.body, hint: ctx.data.hint });
   }
+  const sid = idNum(ctx.pick, "svc:");
+  if (sid != null) {
+    const service = db_.getService(ctx.db, ctx.business.id, sid);
+    if (service) return advance(ctx, service, pend);
+    return startBooking(ctx, pend); // hizmet bu arada kaldırıldıysa
+  }
+  if (n) return again();
   const services = db_.getServices(ctx.db, ctx.business.id);
   const shown = services.filter((s) => ids.includes(s.id));
   let sm = nlu.matchServices(ctx.k, shown);
@@ -555,15 +726,16 @@ function onService(ctx) {
   }
   const r = globalIntents(ctx);
   if (r) return r;
-  return [`Lütfen listeden bir numara yazın (1-${ids.length}) ya da hizmet adını yazın.`];
+  return again();
 }
 
 function onDay(ctx) {
   const { serviceId, days = [], pend = {} } = ctx.data;
   const service = db_.getService(ctx.db, ctx.business.id, serviceId);
   if (!service) return startBooking(ctx);
-  const { n } = ctx;
-  if (n && days[n - 1]) return advance(ctx, service, { ...pend, day: days[n - 1] });
+  if (ctx.pick === "day:more") return showDays(ctx, service, "", pend, (ctx.data.page || 0) + 1);
+  const dms = idNum(ctx.pick, "day:");
+  if (dms != null && days.includes(dms)) return advance(ctx, service, { ...pend, day: dms });
   const sw = staffSwitch(ctx, service, pend);
   if (sw) return sw;
 
@@ -576,11 +748,11 @@ function onDay(ctx) {
   }
   const r = globalIntents(ctx);
   if (r) return r;
-  return [`Lütfen listeden bir gün numarası yazın (1-${days.length}) ya da "yarın", "cuma", "25 aralık" gibi yazın.`];
+  return [`Lütfen listeden bir gün numarası yazın (1-${ctx.opts.length || days.length}) ya da "yarın", "cuma", "25 aralık" gibi yazın.`];
 }
 
 function onTime(ctx) {
-  const { serviceId, dayStart, slots = [] } = ctx.data;
+  const { serviceId, dayStart, slots = [], band = null, period = null, page = 0 } = ctx.data;
   const service = db_.getService(ctx.db, ctx.business.id, serviceId);
   if (!service) return startBooking(ctx);
   const { n } = ctx;
@@ -590,8 +762,12 @@ function onTime(ctx) {
     const hourSlot = slots.find((ms) => fmtTime(ms) === `${String(n).padStart(2, "0")}:00`);
     if (hourSlot) return confirmSummary(ctx, service, dayStart, hourSlot);
   }
-  // Liste gösterildi: tek sayı liste seçimi
-  if (n && slots[n - 1]) return confirmSummary(ctx, service, dayStart, slots[n - 1]);
+  // Dokunulan ya da numarası yazılan seçenek
+  const b = typeof ctx.pick === "string" && ctx.pick.startsWith("per:") ? ctx.pick.slice(4) : null;
+  if (b && BANDS[b]) return showTimes(ctx, service, dayStart, "", null, { band: b });
+  if (ctx.pick === "t:more") return showTimes(ctx, service, dayStart, "", period, { band, page: page + 1 });
+  const t = idNum(ctx.pick, "t:");
+  if (t != null && slots.includes(t)) return confirmSummary(ctx, service, dayStart, t);
 
   const sw = staffSwitch(ctx, service, { day: dayStart });
   if (sw) return sw;
@@ -603,7 +779,7 @@ function onTime(ctx) {
   }
   const r = globalIntents(ctx);
   if (r) return r;
-  return [`Lütfen listeden bir saat numarası yazın (1-${slots.length}) ya da saati yazın (ör. 14:30).`];
+  return [`Lütfen listeden bir saat numarası yazın (1-${ctx.opts.length || slots.length}) ya da saati yazın (ör. 14:30).`];
 }
 
 function onConfirm(ctx) {
@@ -611,7 +787,10 @@ function onConfirm(ctx) {
   const service = db_.getService(ctx.db, ctx.business.id, serviceId);
   if (!service) return startBooking(ctx);
   const { n, k } = ctx;
-  const yn = n === 1 ? "yes" : n === 2 ? "no" : nlu.yesNo(k);
+  if (ctx.pick === `cf:yes:${startMs}`) return book(ctx, service, dayStart, startMs);
+  if (ctx.pick === "cf:other") return showTimes(ctx, service, dayStart);
+  if (ctx.pick === "cf:no") return menuReply(ctx, "Tamam, randevu alma işlemini bıraktım.\n\n", { greet: false });
+  const yn = nlu.yesNo(k);
   const other = /(^| )baska/.test(k);
   if (ctx.I.cancel && yn !== "yes") return globalIntents(ctx); // "vazgeçtim", "iptal": randevu oluşturulmaz
   if (n == null) {
@@ -689,12 +868,46 @@ function book(ctx, service, dayStart, startMs) {
 // "21 Aralık Pazartesi 14:00 - Saç kesimi · Ahmet" (personel varsa unvansız adıyla)
 const apptLine = (a) => `${fmtDate(a.start_ms)} ${fmtTime(a.start_ms)} - ${a.service_name}${a.staff_name ? ` · ${a.staff_name}` : ""}`;
 
-function listMine(ctx) {
-  ctx.save(S.MENU);
-  const list = db_.getUpcomingForCustomer(ctx.db, ctx.business.id, ctx.phone, ctx.nowMs);
-  if (!list.length) return ['Yaklaşan randevunuz yok. Randevu almak için "1" yazın.'];
-  const lines = list.map(apptLine);
-  return [`Yaklaşan randevularınız:\n\n${numbered(lines)}`];
+// Liste satırı: başlık "21 Ara Pzt 14:00", açıklama "Saç kesimi · Ahmet"
+const apptRow = (a, prefix) => ({
+  id: `${prefix}${a.id}`,
+  title: `${fmtDateShort(a.start_ms)} ${fmtTime(a.start_ms)}`,
+  description: `${a.service_name}${a.staff_name ? ` · ${a.staff_name}` : ""}`,
+  text: apptLine(a),
+});
+// Müşterinin kendi yaklaşan randevuları (işletme ve telefonla sınırlı)
+const upcomingOf = (ctx) => db_.getUpcomingForCustomer(ctx.db, ctx.business.id, ctx.phone, ctx.nowMs);
+
+function listMine(ctx, prefix = "") {
+  const list = upcomingOf(ctx);
+  if (!list.length) return show(ctx, S.MENU, {}, buttonsReply(prefix + "Yaklaşan randevunuz yok.", BACK_BUTTONS));
+  const shown = list.slice(0, 10);
+  return show(ctx, S.MINE, { ids: shown.map((a) => a.id) }, listReply(prefix + "Yaklaşan randevularınız:", "Randevularım", shown.map((a) => apptRow(a, "ap:")), {
+    hint: "İptal etmek için randevunun numarasını yazabilirsiniz.",
+  }));
+}
+
+// Randevularım listesinden seçilen randevu: "İptal et" / "Geri"
+function onMine(ctx) {
+  const id = idNum(ctx.pick, "ap:");
+  if (id != null) {
+    const a = upcomingOf(ctx).find((x) => x.id === id);
+    if (!a) return listMine(ctx, "Bu randevu artık listede yok. ");
+    const btns = [{ id: `ax:cancel:${a.id}`, title: "İptal et" }, { id: "ax:back", title: "Geri" }];
+    return show(ctx, S.MINE_ACT, { id: a.id }, buttonsReply(`${apptLine(a)}\n\nBu randevu için ne yapmak istersiniz?`, btns));
+  }
+  return onMenu(ctx);
+}
+
+function onMineAct(ctx) {
+  const id = idNum(ctx.pick, "ax:cancel:");
+  if (id != null) {
+    const a = upcomingOf(ctx).find((x) => x.id === id);
+    if (!a) return listMine(ctx, "Bu randevu artık listede yok. ");
+    return askCancelConfirm(ctx, a);
+  }
+  if (ctx.pick === "ax:back") return listMine(ctx);
+  return onMenu(ctx);
 }
 
 // ---- İptal
@@ -704,28 +917,26 @@ function startCancel(ctx, prefix = "") {
     ctx.save(S.MENU);
     return [prefix + 'İptal edilecek yaklaşan randevunuz yok. Randevu almak için "1" yazabilirsiniz.'];
   }
-  ctx.save(S.CANCEL_PICK, { ids: list.map((a) => a.id) });
-  const lines = list.map(apptLine);
-  return [prefix + `Hangi randevuyu iptal etmek istiyorsunuz?\n\n${numbered(lines)}\n\nNumarasını yazın.`];
+  const rows = list.slice(0, 10).map((a) => apptRow(a, "cx:"));
+  return show(ctx, S.CANCEL_PICK, { ids: list.map((a) => a.id) }, listReply(prefix + "Hangi randevuyu iptal etmek istiyorsunuz?", "Randevu seç", rows, { hint: "Numarasını yazın." }));
 }
 
 function askCancelConfirm(ctx, appt) {
-  ctx.save(S.CANCEL_CONFIRM, { id: appt.id });
-  return [
-    `${apptLine(appt)} randevusu iptal edilsin mi?\n\n1. Evet, iptal et\n2. Hayır`,
-  ];
+  const btns = [{ id: `cc:yes:${appt.id}`, title: "Evet, iptal et" }, { id: "cc:no", title: "Hayır" }];
+  return show(ctx, S.CANCEL_CONFIRM, { id: appt.id }, buttonsReply(`${apptLine(appt)} randevusu iptal edilsin mi?`, btns));
 }
 
 function onCancelPick(ctx) {
   const ids = ctx.data.ids || [];
   const { n, k } = ctx;
   const upcoming = () => db_.getUpcomingForCustomer(ctx.db, ctx.business.id, ctx.phone, ctx.nowMs).filter((a) => ids.includes(a.id));
-  if (n) {
-    if (!ids[n - 1]) return [`Lütfen listeden bir numara yazın (1-${ids.length}).`];
-    const appt = upcoming().find((a) => a.id === ids[n - 1]);
+  const cid = idNum(ctx.pick, "cx:");
+  if (cid != null) {
+    const appt = upcoming().find((a) => a.id === cid);
     if (!appt) return startCancel(ctx);
     return askCancelConfirm(ctx, appt);
   }
+  if (n) return [`Lütfen listeden bir numara yazın (1-${ctx.opts.length || ids.length}).`];
   const yn = nlu.yesNo(k, { cancelContext: true });
   if (yn === "no") {
     ctx.save(S.MENU);
@@ -750,8 +961,8 @@ function onCancelPick(ctx) {
 }
 
 function onCancelConfirm(ctx) {
-  const { n, k } = ctx;
-  const yn = n === 1 ? "yes" : n === 2 ? "no" : nlu.yesNo(k, { cancelContext: true });
+  const { k } = ctx;
+  const yn = ctx.pick === `cc:yes:${ctx.data.id}` ? "yes" : ctx.pick === "cc:no" ? "no" : nlu.yesNo(k, { cancelContext: true });
   if (yn === "no") {
     ctx.save(S.MENU);
     return ["Tamam, randevunuz duruyor. 👍"];
