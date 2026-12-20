@@ -434,6 +434,9 @@ function overLimit(ctx) {
   return null;
 }
 
+const trimName = (v) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+const cleanName = (v) => Array.from(trimName(v)).slice(0, 80).join("") || null;
+
 const serviceLine = (s) => `${s.name} (${s.duration_min} dk${s.price_text ? ", " + s.price_text : ""})`;
 
 // Hizmet listesi: satır başlığı hizmet adı, açıklama "30 dk · 300 TL". 10'dan fazlaysa 9 + "Diğer hizmetler".
@@ -868,6 +871,21 @@ function book(ctx, service, dayStart, startMs) {
   if (startMs < ctx.nowMs + ctx.business.min_lead_min * 60000) {
     return showTimes(ctx, service, dayStart, "Bu saat artık geçti. ");
   }
+  // Özet gösterildikten sonra başka kanaldan (form, panel) randevu alınmış olabilir
+  const limit = overLimit(ctx);
+  if (limit) return limit;
+  // Özetten sonra çalışma saatleri, usta (pasif / izin) ya da randevu penceresi değişmiş olabilir:
+  // saat hâlâ güncel kurallara göre sunulabiliyor mu
+  // (doluluk ayrıca bookAppointment içinde, aynı işlemde kontrol edilir)
+  const p = localParts(dayStart + 12 * 3600 * 1000);
+  const endMs = startMs + service.duration_min * 60000;
+  const inWindow = startMs < startOfLocalDay(ctx.nowMs) + (ctx.business.booking_days + 1) * DAY_MS;
+  const inHours = rangesFor(ctx, service, dayStart).some(([o, c]) => startMs >= localToMs(p.year, p.month, p.day, o) && endMs <= localToMs(p.year, p.month, p.day, c));
+  if (!inWindow || !inHours) {
+    const sid = staffIdOf(ctx);
+    if (sid != null && !staffMod.capableStaff(ctx.db, ctx.business.id, service.id).some((x) => x.id === sid)) ctx.st = {}; // usta pasif yapıldı
+    return advance(ctx, service, { day: dayStart }, "Üzgünüm, bu saat artık uygun değil. ");
+  }
   const info = staffInfo(ctx);
   const staffPart = !info.mode
     ? {}
@@ -878,9 +896,9 @@ function book(ctx, service, dayStart, startMs) {
     businessId: ctx.business.id,
     serviceId: service.id,
     phone: ctx.phone,
-    name: ctx.name,
+    name: cleanName(ctx.name), // WhatsApp profil adı: kontrol karakteri yok, en fazla 80 karakter (formdaki gibi)
     startMs,
-    endMs: startMs + service.duration_min * 60000,
+    endMs,
     nowMs: ctx.nowMs,
     ...staffPart,
   });

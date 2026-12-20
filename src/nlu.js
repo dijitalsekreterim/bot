@@ -318,11 +318,9 @@ function parseDay(k, nowMs, opts = {}) {
     if (!looksTime) {
       let y = m[4] ? +m[4] : tp.year;
       if (y < 100) y += 2000;
-      if (validDate(y, mo, d)) {
-        let ds = dayMs(y, mo, d);
-        if (!m[4] && ds < today && validDate(y + 1, mo, d)) ds = dayMs(y + 1, mo, d);
-        return ret(ds, m[0]);
-      }
+      let ds = validDate(y, mo, d) ? dayMs(y, mo, d) : null;
+      if (!m[4] && (ds == null || ds < today) && validDate(y + 1, mo, d)) ds = dayMs(y + 1, mo, d);
+      if (ds != null) return ret(ds, m[0]);
     }
   }
   // Gün + ay adı: 25 aralık, 3 ocakta
@@ -331,10 +329,11 @@ function parseDay(k, nowMs, opts = {}) {
     const mo = monthOf(m[2]);
     if (!mo) continue;
     const d = +m[1];
-    let y = tp.year;
-    if (!validDate(y, mo, d)) return null;
-    let ds = dayMs(y, mo, d);
-    if (ds < today && validDate(y + 1, mo, d)) ds = dayMs(y + 1, mo, d);
+    const y = tp.year;
+    // 29 Şubat: bu yıl geçersizse ya da geçmişse gelecek yıl denenir (artık yıl)
+    let ds = validDate(y, mo, d) ? dayMs(y, mo, d) : null;
+    if ((ds == null || ds < today) && validDate(y + 1, mo, d)) ds = dayMs(y + 1, mo, d);
+    if (ds == null) return null;
     return ret(ds, m[0]);
   }
   // Göreli günler
@@ -382,7 +381,20 @@ function parseDay(k, nowMs, opts = {}) {
 // ---------------------------------------------------------------- Saat ifadeleri
 // Dönüş: { h, m } ya da { period } ("sabah" | "ogle" | "ogleden_sonra" | "aksam") ya da null
 // opts.bareNumber: metinde tek başına kalan sayı saat sayılsın mı ("yarın 15")
+// Yazıyla saat: "dokuz buçuk", "saat üçte", "beşte", "akşam yedi" -> rakam.
+// Yalnızca saat bağlamında çevrilir; "bir randevu", "iki kişi", "bir de sakal" saat sayılmaz.
+const NUM_WORDS = { "on bir": 11, "on iki": 12, onbir: 11, oniki: 12, bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10 };
+const NUM_RE = Object.keys(NUM_WORDS).join("|");
+function wordsToDigits(k) {
+  const n = (w) => NUM_WORDS[w];
+  return k
+    .replace(new RegExp(`(^| )(saat|sabah|aksam|oglen|ogle|ogleden sonra|gece) (${NUM_RE})(?=de|da|te|ta|e|a|ye|ya| |$)`, "g"), (_, a, b, w) => `${a}${b} ${n(w)}`)
+    .replace(new RegExp(`(^| )(${NUM_RE}) (bucuk|yarim)`, "g"), (_, a, w, b) => `${a}${n(w)} ${b}`)
+    .replace(/(^| )(on bir|on iki|onbir|oniki|iki|uc|dort|bes|alti|yedi|sekiz|dokuz)(de|da|te|ta)(?= |$)/g, (_, a, w, s) => `${a}${n(w)}${s}`);
+}
+
 function parseTime(k, opts = {}) {
+  k = wordsToDigits(k);
   let period = null;
   if (/ogleden sonra|ogle sonrasi|oglen sonra|ikindi/.test(k)) period = "ogleden_sonra";
   else if (/aksam|gece/.test(k)) period = "aksam";
