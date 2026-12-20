@@ -260,6 +260,32 @@ test("yazılan dilim ('yarın akşam') doğrudan o dilimin saat listesini açar"
   assert.deepEqual(titles(t), ["17:00", "17:30", "18:00", "18:30"]);
 });
 
+test("dilim sorusunda 'sabah', 'öğle', 'öğlen', 'akşam' yazmak düğmeye basmakla aynı", () => {
+  const cases = {
+    sabah: ["09:00", "09:30", "10:00", "10:30", "11:00", "11:30"],
+    "öğle": ["12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30"],
+    "Öğlen": ["12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30"],
+    "akşam": ["17:00", "17:30", "18:00", "18:30"],
+  };
+  for (const [word, expected] of Object.entries(cases)) {
+    const { say, tap } = setup();
+    assert.deepEqual(titles(one(say("saç kesimi yarın"))), ["Sabah", "Öğle", "Akşam"]);
+    const typed = one(say(word));
+    assert.equal(typed.kind, "list", word);
+    assert.deepEqual(titles(typed), expected, word);
+    // aynı dilimin düğmesi aynı listeyi verir
+    say("saç kesimi yarın");
+    const band = { sabah: "sabah", "öğle": "ogle", "Öğlen": "ogle", "akşam": "aksam" }[word];
+    assert.deepEqual(titles(one(tap(`per:${band}`))), expected, word);
+  }
+  // liste açıkken de dilim değiştirilebilir; "öğleden sonra" eskisi gibi
+  const { say } = setup();
+  say("saç kesimi yarın");
+  say("sabah");
+  assert.equal(titles(one(say("öğlen")))[0], "12:00");
+  assert.equal(titles(one(setup().say("saç kesimi yarın öğleden sonra")))[0], "12:00");
+});
+
 test("10 veya daha az boş saat: dilim sorulmadan doğrudan saat listesi", () => {
   const { say } = setup({ nowMs: localToMs(2026, 12, 21, "15:00") });
   say("saç kesimi");

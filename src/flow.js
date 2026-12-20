@@ -607,6 +607,11 @@ function showTimes(ctx, service, dayStart, prefix = "", period = null, { band = 
   if (!all.length) return showDays(ctx, service, prefix + "O gün boş saat kalmadı. ");
   const who = staffName(ctx, staffIdOf(ctx));
   const head = `${fmtDate(dayStart)}${who ? ` ${who}` : ""}`;
+  // Yazılan "sabah", "öğle/öğlen", "akşam" düğmeyle aynı dilimi açar (tüm boş saatleriyle)
+  if (period && BANDS[period]) {
+    band = period;
+    period = null;
+  }
   let list = all;
   if (period) {
     const f = all.filter((s) => nlu.inPeriod(s, period));
