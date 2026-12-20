@@ -76,3 +76,7 @@ Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya
 - `src/reminders.js`: randevu hatırlatmaları
 - `src/panel/`: işletme sahibi paneli (`router.js` sayfalar, `auth.js` güvenlik, `views.js` HTML, `db.js` panel tabloları)
 - `test/`: testler
+
+## Google yorum isteği
+
+İşletme, panel → **İşletme bilgileri** sayfasına Google yorum bağlantısını (Google İşletme Profili → "Yorum iste") girerse, randevu bittikten `REVIEW_DELAY_HOURS` (varsayılan 3) saat sonra müşteriye bir kez nazik bir yorum mesajı gider. Herkese sorulur (yalnızca memnun müşteriye sormak Google kurallarına aykırıdır), ödül vaat edilmez. Aynı müşteriye 30 günde en fazla bir istek; 48 saatten eski randevular ve elle eklenen (telefonsuz) randevular atlanır. Müşteri son 24 saatte yazmadıysa `REVIEW_TEMPLATE` (onaylı şablon: {{1}} işletme, {{2}} hizmet, {{3}} bağlantı) varsa o kullanılır, yoksa atlanır.
