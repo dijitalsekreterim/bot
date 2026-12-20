@@ -86,6 +86,7 @@ const L = {
   hours: ["calisma saat", "calisma gun", "kacta acil", "kacta acik", "kacta kapan", "kaca kadar", "acik mi", "acik misiniz", "acikmisiniz", "acikmi", "kapali mi",
     "kapali misiniz", "kapalimisiniz", "acilis", "kapanis", "mesai", "saatleriniz", "saatler=", "hangi gunler", "calisiyor musunuz", "calisiyormusunuz", "calisiyor mu"],
   phone: ["telefon", "tel no", "tel numara", "numaraniz", "numara=", "numarasi", "iletisim", "ulasabilir", "ulasmak", "arayabilir", "nasil arar", "sizi ara"],
+  review: ["yorum", "degerlendir", "puan ver", "puanla", "yildiz ver", "review"],
   about: ["hakkinda", "hakkiniz", "isletme hakk", "kimsiniz", "nesiniz", "tanit", "ne is yap", "kim bu"],
   yes: ["evet", "evt=", "tamam", "tmm=", "tmam", "olur=", "olurr", "onay", "ok=", "okey", "okay", "tabi", "aynen", "uygun", "kabul", "dogru", "e=", "he=", "hee", "yes="],
   no: ["hayir", "hyr=", "yok=", "olmaz", "degil", "olmasin", "istemem", "istemiyorum", "vazgec", "gerek yok", "no="],
@@ -127,6 +128,7 @@ function faqKinds(k) {
   if (hasAny(k, L.hours)) out.push("hours");
   if (hasAny(k, L.phone)) out.push("phone");
   if (hasAny(k, L.about)) out.push("about");
+  if (hasAny(k, L.review)) out.push("review");
   return out;
 }
 
@@ -397,6 +399,10 @@ function faqAnswer(kind, business, services) {
         : "Telefon bilgisini işletme yakında paylaşacak 🙏 Bu WhatsApp hattından bize yazabilirsiniz.";
     case "about":
       return filled(b.about) ? `${b.name ? b.name + "\n\n" : ""}${b.about.trim()}` : `${b.name || "İşletme"} hakkında bilgiyi işletme yakında paylaşacak 🙏`;
+    case "review":
+      return httpsUrl(b.review_url)
+        ? `⭐ Bizi Google'da değerlendirmek için:\n${b.review_url.trim()}\n\nYorumunuz için şimdiden teşekkür ederiz 🙏`
+        : "Değerlendirme bağlantısını işletme yakında paylaşacak 🙏";
     default:
       return null;
   }

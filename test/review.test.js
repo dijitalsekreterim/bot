@@ -102,10 +102,10 @@ test("gönderici hata atarsa çökmez, failed kaydedilir", async () => {
 });
 
 test("Google yorum bağlantısı doğrulaması", () => {
-  for (const ok of [URL_, "https://search.google.com/local/writereview?placeid=ChIJ123", "https://maps.app.goo.gl/xyz", "https://www.google.com/maps/place/x"]) {
+  for (const ok of [URL_, "https://search.google.com/local/writereview?placeid=ChIJ123", "https://maps.app.goo.gl/xyz", "https://www.google.com/maps/place/x", "https://share.google/BY5FGDEUpfBQYQk7X"]) {
     assert.ok(bizinfo.isGoogleReviewUrl(ok), ok);
   }
-  for (const bad of ["http://g.page/r/abc", "https://evil.com/g.page", "https://google.com.evil.com/x", "javascript:alert(1)", "g.page/r/abc"]) {
+  for (const bad of ["http://g.page/r/abc", "https://evil.com/g.page", "https://google.com.evil.com/x", "https://share.google.evil.com/x", "javascript:alert(1)", "g.page/r/abc"]) {
     assert.ok(!bizinfo.isGoogleReviewUrl(bad), bad);
   }
   assert.match(bizinfo.validate({ review_url: "https://evil.com" }).error, /Google/);

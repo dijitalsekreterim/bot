@@ -278,3 +278,12 @@ test("onay adımı: farklı saat/gün ya da iptal işareti varsa randevu oluşma
   env.say("saç kesimi yarın 15:00");
   assert.match(env.say("evet 15:00 uygun"), /oluşturuldu/);
 });
+
+test("SSS: yorum / değerlendirme bağlantısı", () => {
+  const nlu = require("../src/nlu");
+  for (const m of ["Değerlendirme linki", "Google yorum", "yorum yapmak istiyorum", "puan vermek istiyorum"]) {
+    assert.ok(nlu.analyze(m).intents.faq.includes("review"), m);
+  }
+  assert.match(nlu.faqAnswer("review", { review_url: "https://share.google/abc" }, []), /share\.google\/abc/);
+  assert.match(nlu.faqAnswer("review", {}, []), /yakında/);
+});

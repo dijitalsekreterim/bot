@@ -30,7 +30,7 @@ function isHttpsUrl(v) {
 function isGoogleReviewUrl(v) {
   if (!isHttpsUrl(v)) return false;
   const h = new URL(v).hostname.toLowerCase();
-  return h === "g.page" || h === "goo.gl" || h === "maps.app.goo.gl" || h === "g.co" || /(^|\.)google\.(com|com\.tr)$/.test(h);
+  return h === "g.page" || h === "goo.gl" || h === "maps.app.goo.gl" || h === "g.co" || h === "share.google" || /(^|\.)google\.(com|com\.tr)$/.test(h);
 }
 
 // Form doğrulama. Dönüş: { values, error } ya da { values, info }
@@ -50,7 +50,7 @@ function validate(body = {}) {
     return { values, error: "Harita bağlantısı https:// ile başlayan geçerli bir adres olmalı." };
   }
   if (values.review_url && !isGoogleReviewUrl(values.review_url)) {
-    return { values, error: "Google yorum bağlantısı https:// ile başlamalı ve Google'a ait olmalı (ör. https://g.page/r/... ya da https://search.google.com/local/writereview?placeid=...)." };
+    return { values, error: "Google yorum bağlantısı https:// ile başlamalı ve Google'a ait olmalı (ör. https://g.page/r/..., https://share.google/... ya da https://search.google.com/local/writereview?placeid=...)." };
   }
   if (values.phone_display && !/^[0-9+()\-\s]{7,30}$/.test(values.phone_display)) {
     return { values, error: "Telefon yalnızca rakam, boşluk, +, -, ( ) içerebilir." };
