@@ -98,6 +98,7 @@ function listPage(ctx, { db, settingsValues, settingsError }) {
   const activeCount = list.filter((s) => s.active).length;
   const body = html`<h1>Personel</h1>
 <p class="muted">Personel eklerseniz her personelin takvimi ayrı tutulur: aynı saatte farklı personele ayrı randevu alınabilir. Personel eklemezseniz tek takvim kullanılır.</p>
+${b.sector === "halisaha" ? html`<p class="muted">Halı saha: her sahanızı buraya ayrı kayıt olarak ekleyin (ör. Saha 1, Kapalı saha). Bot müşteriye hangi sahayı istediğini sorar.</p>` : ""}
 ${list.length
   ? html`<ul class="list">${list.map((s) => {
       const ids = staffMod.serviceIdsOf(db, s.id);

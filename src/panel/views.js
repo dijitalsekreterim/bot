@@ -282,7 +282,7 @@ const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 function hoursPage(ctx, { form, error }) {
   const body = html`<h1>Çalışma saatleri</h1>
-<p class="muted">Her gün için kapalı seçin ya da bir veya iki zaman aralığı girin (ör. öğle arası için 09:00–12:00 ve 13:00–19:00).</p>
+<p class="muted">Her gün için kapalı seçin ya da bir veya iki zaman aralığı girin (ör. öğle arası için 09:00–12:00 ve 13:00–19:00). Gece yarısına kadar açıksanız kapanışa 00:00 yazın.</p>
 ${error ? html`<div class="flash err">${error}</div>` : ""}
 <form class="card" method="post" action="/panel/saatler">${csrfField(ctx.csrf)}
 ${DAY_ORDER.map((d) => {

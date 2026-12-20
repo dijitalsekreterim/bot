@@ -8,7 +8,10 @@ const auth = require("../src/panel/auth");
 const yon = require("../src/yonetim");
 const { createPanel } = require("../src/panel/router");
 const { extractMessages } = require("../src/whatsapp");
-const { localToMs, DAY_MS } = require("../src/time");
+const { localToMs, DAY_MS, startOfLocalDay, fmtTime } = require("../src/time");
+const staffMod = require("../src/staff");
+const { handleMessage } = require("../src/flow");
+const { freeSlotsForDay } = require("../src/slots");
 
 const NOW = localToMs(2026, 12, 21, "08:00"); // Pazartesi
 const HOUR = 60 * 60 * 1000;
@@ -345,7 +348,10 @@ test("kayıt: işletme + sahip + sektöre göre hizmetler + 3 gün deneme; bot y
     assert.equal(page.status, 200);
     assert.match(page.text, /href="https:\/\/dijitalsekreterim\.com\.tr\/kvkk\.html"/);
     assert.match(page.text, /href="https:\/\/dijitalsekreterim\.com\.tr\/kullanim-kosullari\.html"/);
-    assert.match(page.text, /Kuaför\/Berber/);
+    assert.match(page.text, /<option value="kuafor">Kuaför<\/option>/);
+    assert.match(page.text, /<option value="berber">Berber<\/option>/);
+    assert.match(page.text, /<option value="halisaha">Halı saha<\/option>/);
+    assert.doesNotMatch(page.text, /Kuaför\/Berber/);
     assert.match(page.text, /Oto servis/);
     assert.match(page.text, /name="website"/);
 
@@ -552,6 +558,113 @@ test("giriş sayfasında 'Şifremi unuttum' ve kayıt bağlantısı", async () =
     assert.match(f.text, /0530 930 29 72/);
     assert.equal((await c.get("/panel/giris?m=constructor")).status, 200);
     assert.doesNotMatch((await c.get("/panel/giris?m=constructor")).text, /native code/);
+  } finally {
+    await env.close();
+  }
+});
+
+test("kayıt: Berber sektörü başlangıç hizmetleri ve berber sorusu", async () => {
+  const env = await start();
+  try {
+    await setupAdmin(env);
+    const c = env.client("30.0.0.1");
+    const r = await signup(c, { business_name: "Usta Berber", sector: "berber", email: "berber@ornek.com" });
+    assert.equal(r.status, 303);
+    const b = yon.getBusinessRow(env.db, pdb.getUserByEmail(env.db, "berber@ornek.com").business_id);
+    assert.equal(b.sector, "berber");
+    assert.equal(b.slot_step_min, 30);
+    assert.deepEqual(db_.getServices(env.db, b.id).map((s) => [s.name, s.duration_min]), [["Saç kesimi", 30], ["Saç + sakal", 45], ["Sakal", 15]]);
+    assert.equal(staffMod.questionFor(env.db, b), "Hangi berberimizden hizmet almak istersiniz?");
+    assert.equal(staffMod.getSettings(env.db, b.id).askCustomer, false); // berberde personel seçtirme varsayılan kapalı
+    // bot: 2 berber + seçtirme açık -> berber sorusu
+    const bot = db_.getBusinessByPhoneNumberId(env.db, b.phone_number_id);
+    staffMod.addStaff(env.db, b.id, { name: "Ahmet" }, NOW);
+    staffMod.addStaff(env.db, b.id, { name: "Mehmet" }, NOW);
+    staffMod.saveSettings(env.db, b.id, { askCustomer: true, question: "" }, NOW);
+    const say = (text) => handleMessage(env.db, { business: { ...bot, status: "aktif", trial_ends_ms: null }, phone: "905550000001", name: "Ali", text, nowMs: NOW }).join("\n");
+    say("merhaba");
+    say("1");
+    assert.match(say("1"), /Hangi berberimizden hizmet almak istersiniz\?/);
+  } finally {
+    await env.close();
+  }
+});
+
+test("kayıt: Halı saha 10:00–24:00 her gün, saat başı, saha kiralama 60 dk, saha sorusu", async () => {
+  const env = await start();
+  try {
+    await setupAdmin(env);
+    const c = env.client("30.0.0.2");
+    const r = await signup(c, { business_name: "Yeşil Saha", sector: "halisaha", email: "saha@ornek.com" });
+    assert.equal(r.status, 303);
+    const b = yon.getBusinessRow(env.db, pdb.getUserByEmail(env.db, "saha@ornek.com").business_id);
+    assert.equal(b.sector, "halisaha");
+    assert.equal(b.slot_step_min, 60);
+    const hours = JSON.parse(b.hours_json);
+    for (let d = 0; d < 7; d++) assert.deepEqual(hours[String(d)], [["10:00", "24:00"]], `gün ${d}`);
+    assert.deepEqual(db_.getServices(env.db, b.id).map((s) => [s.name, s.duration_min]), [["Saha kiralama", 60]]);
+    assert.equal(staffMod.questionFor(env.db, b), "Hangi sahayı istersiniz?");
+    assert.equal(staffMod.getSettings(env.db, b.id).askCustomer, true);
+
+    // boş saatler: 10:00, 11:00 ... 23:00 (son maç gece yarısı biter)
+    const bot = db_.getBusinessByPhoneNumberId(env.db, b.phone_number_id);
+    const svc = db_.getServices(env.db, b.id)[0];
+    const day = startOfLocalDay(NOW) + DAY_MS;
+    const slots = freeSlotsForDay(env.db, bot, svc, day, NOW).map(fmtTime);
+    assert.equal(slots.length, 14);
+    assert.equal(slots[0], "10:00");
+    assert.equal(slots[13], "23:00");
+    assert.ok(slots.every((t) => t.endsWith(":00")));
+
+    // sahalar Personel sayfasından eklenir; 2 saha varken bot saha sorar
+    const pg = await c.get("/panel/personel");
+    assert.match(pg.text, /her sahanızı buraya ayrı kayıt olarak ekleyin/);
+    staffMod.addStaff(env.db, b.id, { name: "Saha 1" }, NOW);
+    staffMod.addStaff(env.db, b.id, { name: "Kapalı saha" }, NOW);
+    const say = (text) => handleMessage(env.db, { business: { ...bot, status: "aktif", trial_ends_ms: null }, phone: "905550000002", name: "Ali", text, nowMs: NOW }).join("\n");
+    say("merhaba");
+    const q = say("1"); // tek hizmet: doğrudan saha sorusu ya da hizmet listesi
+    const r2 = /Hangi sahayı istersiniz\?/.test(q) ? q : say("1");
+    assert.match(r2, /Hangi sahayı istersiniz\?/);
+    assert.match(r2, /Saha 1/);
+    assert.match(r2, /Farketmez/);
+
+    // çalışma saatleri sayfası gece yarısını 00:00 gösterir, kaydedince 24:00 olarak saklar
+    const hp = await c.get("/panel/saatler");
+    assert.match(hp.text, /name="b1_1" value="00:00"/);
+    const form = {};
+    for (let d = 0; d < 7; d++) Object.assign(form, { [`a1_${d}`]: "10:00", [`b1_${d}`]: "00:00", [`a2_${d}`]: "", [`b2_${d}`]: "" });
+    assert.equal((await c.submit("/panel/saatler", "/panel/saatler", form)).status, 303);
+    assert.deepEqual(JSON.parse(yon.getBusinessRow(env.db, b.id).hours_json)["3"], [["10:00", "24:00"]]);
+  } finally {
+    await env.close();
+  }
+});
+
+test("sektör: eski 'Kuaför/Berber' değeri Kuaför sayılır; yönetimde sektör düzenlenir", async () => {
+  assert.equal(yon.normalizeSector("Kuaför/Berber"), "kuafor");
+  assert.equal(yon.normalizeSector("kuafor"), "kuafor");
+  assert.equal(yon.normalizeSector("Halı saha"), "halisaha");
+  assert.equal(yon.normalizeSector("kumarhane"), null);
+  assert.equal(staffMod.defaultQuestion("Kuaför/Berber"), "Hangi kuaförümüzden hizmet almak istersiniz?");
+  assert.equal(staffMod.defaultQuestion("kuafor"), "Hangi kuaförümüzden hizmet almak istersiniz?");
+  const env = await start();
+  try {
+    const admin = await setupAdmin(env);
+    env.db.prepare("UPDATE businesses SET sector = 'Kuaför/Berber' WHERE id = ?").run(env.B);
+    const page = await admin.get(`/panel/yonetim/isletmeler/${env.B}`);
+    assert.match(page.text, /<option value="kuafor" selected>Kuaför<\/option>/);
+    const base = { name: "Kuaför B", status: "aktif", plan: "baslangic", billing_period: "aylik" };
+    const edit = (f) => admin.submit(`/panel/yonetim/isletmeler/${env.B}`, `/panel/yonetim/isletmeler/${env.B}`, { ...base, ...f });
+    const servicesBefore = db_.getServices(env.db, env.B).map((s) => s.name);
+    assert.equal((await edit({ sector: "berber" })).status, 303);
+    const b = yon.getBusinessRow(env.db, env.B);
+    assert.equal(b.sector, "berber");
+    assert.deepEqual(db_.getServices(env.db, env.B).map((s) => s.name), servicesBefore); // hizmetler değişmez
+    assert.equal(staffMod.questionFor(env.db, b), "Hangi berberimizden hizmet almak istersiniz?");
+    assert.equal((await edit({ sector: "kumarhane" })).status, 303); // geçersiz değer mevcut sektörü korur
+    assert.equal(yon.getBusinessRow(env.db, env.B).sector, "berber");
+    assert.match((await admin.get("/panel/yonetim/isletmeler/yeni")).text, /<option value="halisaha">Halı saha<\/option>/);
   } finally {
     await env.close();
   }

@@ -52,7 +52,7 @@ function validateBusinessForm(db, body, { current = null, nowMs }) {
   };
   const fail = (error) => ({ values, error });
   if (!values.name || values.name.length > 80) return fail("İşletme adı 1–80 karakter olmalı.");
-  if (!current && !yon.SECTORS[values.sector]) values.sector = "diger";
+  values.sector = yon.normalizeSector(values.sector) || (current && yon.normalizeSector(current.sector)) || "diger";
   if (!yon.STATUSES[values.status]) return fail("Geçerli bir durum seçin.");
   if (!yon.PLANS[values.plan]) return fail("Geçerli bir paket seçin.");
   if (!yon.PERIODS[values.billing_period]) return fail("Geçerli bir ödeme dönemi seçin.");
@@ -94,6 +94,7 @@ function validateBusinessForm(db, body, { current = null, nowMs }) {
 function formValuesOf(b) {
   return {
     name: b.name,
+    sector: yon.normalizeSector(b.sector) || "diger",
     status: b.status,
     plan: b.plan,
     billing_period: b.billing_period,
@@ -173,7 +174,8 @@ function createYonetim(db, kit) {
       return page(400, "Kayıt tamamlanamadı. Lütfen tekrar deneyin.");
     }
     if (!values.business_name || values.business_name.length > 80) return page(400, "İşletme adı 1–80 karakter olmalı.");
-    if (!yon.SECTORS[values.sector]) return page(400, "Lütfen sektörünüzü seçin.");
+    values.sector = yon.normalizeSector(values.sector) || "";
+    if (!values.sector) return page(400, "Lütfen sektörünüzü seçin.");
     if (values.owner_name.length < 2 || values.owner_name.length > 80) return page(400, "Adınızı ve soyadınızı yazın.");
     if (!validEmail(values.email)) return page(400, "Geçerli bir e-posta adresi girin.");
     const ph = kit.normalizePhone(values.phone);

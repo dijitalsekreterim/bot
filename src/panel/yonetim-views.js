@@ -156,7 +156,8 @@ ${businesses.map(
 
 function businessFields(values, { kurucuLeft, isNew }) {
   return html`<label for="name">İşletme adı</label><input id="name" type="text" name="name" value="${values.name || ""}" maxlength="80" required>
-${isNew ? html`<label for="sector">Sektör (başlangıç saatleri ve hizmetleri için)</label><select id="sector" name="sector">${Object.entries(yon.SECTORS).map(([k, s]) => html`<option value="${k}"${sel(values.sector, k)}>${s.label}</option>`)}</select>` : ""}
+<label for="sector">${isNew ? "Sektör (başlangıç saatleri ve hizmetleri için)" : "Sektör"}</label><select id="sector" name="sector">${Object.entries(yon.SECTORS).map(([k, s]) => html`<option value="${k}"${sel(values.sector, k)}>${s.label}</option>`)}</select>
+${isNew ? "" : html`<p class="muted">Sektör değişince personel sorusunun varsayılanı değişir; hizmetler ve saatler aynı kalır.</p>`}
 <div class="row"><div><label for="status">Durum</label><select id="status" name="status">${options(yon.STATUSES, values.status)}</select></div>
 <div><label for="plan">Paket</label><select id="plan" name="plan">${options(yon.PLANS, values.plan)}</select></div></div>
 <label for="billing_period">Ödeme dönemi</label><select id="billing_period" name="billing_period">${options(yon.PERIODS, values.billing_period)}</select>

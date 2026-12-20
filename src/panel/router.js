@@ -106,11 +106,15 @@ function validateService(body) {
   return { values, service: { name: values.name, duration_min: duration, price_text: values.price_text || null, sort } };
 }
 
+// Gece yarısı kapanışı veride "24:00"; formdaki saat kutusu bunu tutamadığı için "00:00" gösterilir
+const closeToForm = (v) => (v === "24:00" ? "00:00" : v);
+const closeFromForm = (v) => (v === "00:00" ? "24:00" : v);
+
 function hoursToForm(hours) {
   const form = {};
   for (let d = 0; d < 7; d++) {
     const r = (hours && hours[String(d)]) || [];
-    form[d] = { closed: r.length === 0, a1: r[0] ? r[0][0] : "", b1: r[0] ? r[0][1] : "", a2: r[1] ? r[1][0] : "", b2: r[1] ? r[1][1] : "" };
+    form[d] = { closed: r.length === 0, a1: r[0] ? r[0][0] : "", b1: r[0] ? closeToForm(r[0][1]) : "", a2: r[1] ? r[1][0] : "", b2: r[1] ? closeToForm(r[1][1]) : "" };
   }
   return form;
 }
@@ -134,14 +138,17 @@ function parseHoursForm(body) {
     if (f.closed) { hours[String(d)] = []; continue; }
     if (!f.a1 || !f.b1) { error = `${day}: açılış ve kapanış saatini girin ya da "Kapalı" seçin.`; continue; }
     if (!HHMM.test(f.a1) || !HHMM.test(f.b1)) { error = `${day}: saatler SS:DD biçiminde olmalı (ör. 09:00).`; continue; }
-    if (f.a1 >= f.b1) { error = `${day}: kapanış saati açılıştan sonra olmalı.`; continue; }
-    const ranges = [[f.a1, f.b1]];
+    const b1 = closeFromForm(f.b1);
+    if (f.a1 >= b1) { error = `${day}: kapanış saati açılıştan sonra olmalı.`; continue; }
+    const ranges = [[f.a1, b1]];
     if (f.a2 || f.b2) {
       if (!f.a2 || !f.b2) { error = `${day}: ikinci aralığın iki saatini de girin ya da ikisini de boş bırakın.`; continue; }
       if (!HHMM.test(f.a2) || !HHMM.test(f.b2)) { error = `${day}: saatler SS:DD biçiminde olmalı (ör. 13:00).`; continue; }
-      if (f.a2 >= f.b2) { error = `${day}: ikinci aralığın bitişi başlangıçtan sonra olmalı.`; continue; }
-      if (f.a2 < f.b1) { error = `${day}: ikinci aralık birinci aralık bittikten sonra başlamalı.`; continue; }
-      ranges.push([f.a2, f.b2]);
+      const b2 = closeFromForm(f.b2);
+      if (b1 === "24:00") { error = `${day}: birinci aralık gece yarısı bitiyorsa ikinci aralık olamaz.`; continue; }
+      if (f.a2 >= b2) { error = `${day}: ikinci aralığın bitişi başlangıçtan sonra olmalı.`; continue; }
+      if (f.a2 < b1) { error = `${day}: ikinci aralık birinci aralık bittikten sonra başlamalı.`; continue; }
+      ranges.push([f.a2, b2]);
     }
     hours[String(d)] = ranges;
   }

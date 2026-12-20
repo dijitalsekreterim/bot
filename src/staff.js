@@ -134,8 +134,8 @@ const setStaffActive = (db, businessId, id, active) =>
   db.prepare("UPDATE staff SET active = ? WHERE id = ? AND business_id = ?").run(active ? 1 : 0, id, businessId).changes > 0;
 
 // ---- Ayarlar: müşteriye personel seçtirme ve soru metni
-// Sektöre göre varsayılan soru ("-ımız" ekiyle). Kayıtta "berber" ve "halisaha" sektörü henüz yok;
-// eklenirse buradan otomatik kullanılır. Kuaför/berber işletmesi soruyu panelden değiştirebilir.
+// Sektöre göre varsayılan soru ("-ımız" ekiyle). İşletme soruyu panelden değiştirebilir.
+// Eski "Kuaför/Berber" değeri kuaför sorusunu alır.
 const DEFAULT_QUESTIONS = {
   berber: "Hangi berberimizden hizmet almak istersiniz?",
   kuafor: "Hangi kuaförümüzden hizmet almak istersiniz?",
@@ -147,7 +147,11 @@ const DEFAULT_QUESTIONS = {
   diger: "Kimden hizmet almak istersiniz?",
 };
 const QUESTION_MAX = 120;
-const defaultQuestion = (sector) => DEFAULT_QUESTIONS[sector] || DEFAULT_QUESTIONS.diger;
+const LEGACY_SECTORS = { "Kuaför/Berber": "kuafor", "kuafor/berber": "kuafor", kuafor_berber: "kuafor" };
+const defaultQuestion = (sector) => {
+  const k = Object.hasOwn(DEFAULT_QUESTIONS, sector) ? sector : LEGACY_SECTORS[sector];
+  return DEFAULT_QUESTIONS[k] || DEFAULT_QUESTIONS.diger;
+};
 
 function getSettings(db, businessId) {
   const row = db.prepare("SELECT ask_customer, question FROM staff_settings WHERE business_id = ?").get(businessId);

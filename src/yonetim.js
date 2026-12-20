@@ -4,6 +4,7 @@
 const crypto = require("crypto");
 const { DAY_MS } = require("./time");
 const { handleMessage } = require("./flow");
+const staffMod = require("./staff");
 
 const HOUR_MS = 60 * 60 * 1000;
 const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
@@ -118,11 +119,17 @@ const H = (a, b) => [[a, b]];
 function weekHours(weekday, saturday, sunday = []) {
   return { 0: sunday, 1: weekday, 2: weekday, 3: weekday, 4: weekday, 5: weekday, 6: saturday };
 }
+// slotStep: randevu saat aralığı (dk, yoksa 30); askCustomer: müşteriye personel/saha seçtirme açık başlasın
 const SECTORS = {
   kuafor: {
-    label: "Kuaför/Berber",
+    label: "Kuaför",
     hours: weekHours(H("09:00", "20:00"), H("09:00", "20:00")),
     services: [["Saç kesimi", 30], ["Saç + sakal", 45], ["Sakal tıraşı", 20]],
+  },
+  berber: {
+    label: "Berber",
+    hours: weekHours(H("09:00", "20:00"), H("09:00", "20:00")),
+    services: [["Saç kesimi", 30], ["Saç + sakal", 45], ["Sakal", 15]],
   },
   guzellik: {
     label: "Güzellik salonu",
@@ -144,6 +151,13 @@ const SECTORS = {
     hours: weekHours(H("08:00", "21:00"), H("09:00", "15:00")),
     services: [["Özel ders", 60], ["Deneme dersi", 45], ["Grup dersi", 50]],
   },
+  halisaha: {
+    label: "Halı saha",
+    hours: weekHours(H("10:00", "24:00"), H("10:00", "24:00"), H("10:00", "24:00")),
+    services: [["Saha kiralama", 60]],
+    slotStep: 60,
+    askCustomer: true,
+  },
   oto: {
     label: "Oto servis",
     hours: weekHours(H("08:30", "18:30"), H("08:30", "14:00")),
@@ -156,18 +170,31 @@ const SECTORS = {
   },
 };
 
+// Eski kayıtlardaki "Kuaför/Berber" (etiket ya da benzer yazımlar) "kuafor" sayılır; bilinmeyen değer null
+function normalizeSector(v) {
+  const s = String(v || "").trim();
+  if (Object.hasOwn(SECTORS, s)) return s;
+  const k = s.toLocaleLowerCase("tr").replace(/ö/g, "o").replace(/ü/g, "u").replace(/ı/g, "i").replace(/[\s/_-]+/g, "");
+  if (k === "kuaforberber" || k === "kuafor") return "kuafor";
+  if (k === "berber") return "berber";
+  if (k === "halisaha") return "halisaha";
+  return null;
+}
+
 // İşletme + başlangıç hizmetleri. Çağıran işlem (transaction) açabilir.
 function createBusiness(db, { name, sector = "diger", phoneNumberId, status = "deneme", plan = "baslangic", billingPeriod = "aylik", kurucu = false, trialEndsMs = null, nowMs }) {
-  const preset = SECTORS[sector] || SECTORS.diger;
+  const key = normalizeSector(sector) || "diger";
+  const preset = SECTORS[key];
   const r = db
     .prepare(
-      `INSERT INTO businesses (name, phone_number_id, hours_json, status, plan, billing_period, kurucu, trial_ends_ms, created_ms, sector)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO businesses (name, phone_number_id, hours_json, status, plan, billing_period, kurucu, trial_ends_ms, created_ms, sector, slot_step_min)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(name, phoneNumberId || placeholderNumberId(), JSON.stringify(preset.hours), status, plan, billingPeriod, kurucu ? 1 : 0, trialEndsMs, nowMs, SECTORS[sector] ? sector : "diger");
+    .run(name, phoneNumberId || placeholderNumberId(), JSON.stringify(preset.hours), status, plan, billingPeriod, kurucu ? 1 : 0, trialEndsMs, nowMs, key, preset.slotStep || 30);
   const id = Number(r.lastInsertRowid);
   const ins = db.prepare("INSERT INTO services (business_id, name, duration_min, price_text, sort) VALUES (?, ?, ?, NULL, ?)");
   preset.services.forEach(([n, d], i) => ins.run(id, n, d, i + 1));
+  if (preset.askCustomer) staffMod.saveSettings(db, id, { askCustomer: true, question: "" }, nowMs);
   return id;
 }
 
@@ -175,9 +202,9 @@ function updateBusinessAdmin(db, id, v) {
   return (
     db
       .prepare(
-        "UPDATE businesses SET name = ?, status = ?, plan = ?, billing_period = ?, kurucu = ?, trial_ends_ms = ?, phone_number_id = ? WHERE id = ?"
+        "UPDATE businesses SET name = ?, sector = ?, status = ?, plan = ?, billing_period = ?, kurucu = ?, trial_ends_ms = ?, phone_number_id = ? WHERE id = ?"
       )
-      .run(v.name, v.status, v.plan, v.billing_period, v.kurucu ? 1 : 0, v.trial_ends_ms, v.phone_number_id, id).changes > 0
+      .run(v.name, v.sector, v.status, v.plan, v.billing_period, v.kurucu ? 1 : 0, v.trial_ends_ms, v.phone_number_id, id).changes > 0
   );
 }
 
@@ -252,6 +279,7 @@ module.exports = {
   PLAN_PRICES,
   PERIODS,
   SECTORS,
+  normalizeSector,
   KURUCU_LIMIT,
   KURUCU_DISCOUNT,
   TRIAL_MS,
