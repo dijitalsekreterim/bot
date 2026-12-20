@@ -16,6 +16,9 @@ const notify = require("./src/notify");
 const backup = require("./src/backup");
 const yonetim = require("./src/yonetim");
 const { createPanel, isPanelPath, requestUrl } = require("./src/panel/router");
+const path = require("path");
+const flows = require("./src/flows");
+const flowtoken = require("./src/flowtoken");
 
 const PORT = process.env.PORT || 3000;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || "";
@@ -30,6 +33,15 @@ notify.migrate(db);
 require("./src/bizinfo").migrate(db);
 require("./src/review").migrate(db); // Google yorum istekleri
 yonetim.migrate(db); // işletme durumu/paketi/deneme süresi (panel rolleri createPanel içinde)
+flows.migrate(db); // WhatsApp formu (Flow) alanları
+// WhatsApp formu anahtarları: veritabanıyla aynı kalıcı klasörde (/app/data); yoksa üretilir. Anahtar kayda yazılmaz.
+let flowKeys = null;
+try {
+  flowKeys = flows.loadKeys(path.dirname(process.env.DB_PATH || path.join(__dirname, "data", "bot.db")), { log });
+  flowtoken.configure(flowKeys.tokenSecret);
+} catch (e) {
+  log("UYARI: WhatsApp formu anahtarları hazırlanamadı, form kapalı:", e.message);
+}
 if (DEMO_PHONE_NUMBER_ID) db_.seedDemoBusiness(db, DEMO_PHONE_NUMBER_ID);
 // İşletme sahibine WhatsApp bildirimleri (yeni randevu, iptal, günlük özet)
 notify.configure({
@@ -46,7 +58,22 @@ notify.configure({
 // İşletme sahibi paneli (/panel). Kullanıcı yoksa kayıtlara tek kullanımlık kurulum bağlantısı yazılır.
 // Meta numarası bağlanmamış işletmelere ("bekliyor:..." yer tutucusu) mesaj gönderilmeye çalışılmaz
 const sendIfConnected = (pnid, fn) => (yonetim.isMetaNumberId(pnid) ? fn() : Promise.resolve(false));
-const panel = createPanel(db, { log, sendText: WHATSAPP_TOKEN ? (pnid, to, body) => sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : null });
+const panel = createPanel(db, {
+  log,
+  sendText: WHATSAPP_TOKEN ? (pnid, to, body) => sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : null,
+  flows: { publicPem: flowKeys && flowKeys.publicPem, graphToken: WHATSAPP_TOKEN },
+});
+// POST /flows: WhatsApp formunun veri uç noktası (şifreli). Onay mesajı sohbete normal yoldan gider.
+const flowEndpoint = flowKeys
+  ? flows.createEndpoint({
+      db,
+      privateKey: flowKeys.privateKey,
+      appSecret: APP_SECRET,
+      log,
+      isBlocked: yonetim.isBlocked,
+      send: WHATSAPP_TOKEN ? (pnid, to, body) => sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : null,
+    })
+  : null;
 
 function send(res, status, body) {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
@@ -87,6 +114,11 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname === "/" || url.pathname === "/health") {
     return send(res, 200, "Dijital Sekreterim bot çalışıyor ✅");
+  }
+
+  if (url.pathname === "/flows" && req.method === "POST") {
+    if (!flowEndpoint) return send(res, 503, "Form kapalı");
+    return flowEndpoint.handle(req, res);
   }
 
   if (url.pathname === "/webhook" && req.method === "GET") {

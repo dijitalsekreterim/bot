@@ -73,6 +73,36 @@ const isButtons = (r) => !!r && typeof r === "object" && r.kind === "buttons" &&
 const isList = (r) => !!r && typeof r === "object" && r.kind === "list" && Array.isArray(r.rows) && r.rows.length > 0;
 const isInteractive = (r) => isButtons(r) || isList(r);
 
+// WhatsApp Flows mesajı (formu açan düğme). fallback: Flow gönderilemezse giden düğmeli/listeli cevap.
+// toString() yedeğin düz metnidir (kayıtlar ve testler için).
+function flowReply({ body, button, flowId, token, draft = false, fallback }) {
+  return {
+    kind: "flow",
+    body: String(body).trim(),
+    button: clip(button, LIMITS.buttonTitle),
+    flowId: String(flowId),
+    token: String(token),
+    draft: !!draft,
+    fallback,
+    options: fallback && fallback.options ? fallback.options : [],
+    toString: () => String(fallback == null ? body : fallback),
+  };
+}
+const isFlow = (r) => !!r && typeof r === "object" && r.kind === "flow" && typeof r.flowId === "string" && r.flowId !== "" && typeof r.token === "string";
+
+// Cloud API "interactive" nesnesi: Flow mesajı (flow_action data_exchange: ilk ekran sunucudan gelir)
+function flowObject(reply) {
+  const parameters = {
+    flow_message_version: "3",
+    flow_token: reply.token,
+    flow_id: reply.flowId,
+    flow_cta: reply.button,
+    flow_action: "data_exchange",
+  };
+  if (reply.draft) parameters.mode = "draft";
+  return { type: "flow", body: { text: clip(reply.body, LIMITS.body, { singleLine: false }) || "Randevu" }, action: { name: "flow", parameters } };
+}
+
 // Cloud API "interactive" nesnesi
 function interactiveObject(reply) {
   const body = { text: clip(reply.body, LIMITS.body, { singleLine: false }) || "Seçiniz" };
@@ -94,4 +124,4 @@ function paginate(items, page = 0) {
   return rest.length <= LIMITS.rows ? { items: rest, more: false } : { items: rest.slice(0, LIMITS.rows - 1), more: true };
 }
 
-module.exports = { LIMITS, clip, numbered, buttonsReply, listReply, isButtons, isList, isInteractive, interactiveObject, paginate };
+module.exports = { LIMITS, clip, numbered, buttonsReply, listReply, flowReply, isButtons, isList, isInteractive, isFlow, interactiveObject, flowObject, paginate };

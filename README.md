@@ -83,6 +83,17 @@ Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı
 - Bot "Ahmet", "ahmetle", "Ahmet'e", "Ahmet Bey", "Ayşe Hanım", yazım hatalı adlar ve "yarın 3'te Ahmet'e saç kesimi" gibi tek mesajı anlar; "usta, abi, abla, bey, hanım, hoca, doktor, dr" gibi hitaplar yok sayılır.
 - Onay özeti, hatırlatma, sahip bildirimi, günlük özet ve panel listesi personel adını unvansız gösterir (ör. "Saç kesimi · Ahmet"). Panel randevu listesinde personele göre filtre, elle randevu ekranında personel seçimi vardır.
 
+## WhatsApp formu (Flows)
+
+Müşteri soru-cevap yerine WhatsApp içinde açılan tek bir formdan randevu alabilir (src/flows.js).
+
+- **Form:** Ekran 1 "Randevu": hizmet, (müşteriye personel seçtirme açık ve en az 2 aktif personel varsa) personel ("Farketmez" ilk seçenek), takvim (yalnızca boş saati olan günler seçilebilir), boş saatler, ad soyad. Hizmet, personel ya da tarih değişince boş saatler sunucudan gelir. Ekran 2 "Özet": "Randevuyu onayla". Randevu sohbetteki akışla aynı kurallarla kaydedilir (çift randevu korumalı); saat bu arada dolduysa özette hata görünür ve geri okuyla ilk ekrana dönülür. Başarılıysa form kapanır, sohbete normal onay mesajı gider; hatırlatma ve sahip bildirimi normal akıştaki gibi çalışır. Flow JSON sürümü 7.3, `data_api_version` 4.0.
+- **Ne zaman gönderilir:** İşletmenin taslak ya da yayınlanmış formu varsa "Randevu al" düğmesi ve "randevu almak istiyorum" gibi ipuçsuz mesajlar "📅 Randevu al" düğmeli form mesajı gönderir. Gün/saat/hizmet yazılmışsa ("yarın 15:00 saç kesimi"), form yoksa ya da gönderilemezse düğmeli/listeli akış aynen çalışır. "Randevularım" ve iptal düğmeli akışta kalır.
+- **Uç nokta:** `POST /flows`. RSA-OAEP (SHA-256) ile AES anahtarı, AES-128-GCM ile gövde çözülür; cevap ters çevrilmiş IV ile şifrelenip base64 düz metin döner. `X-Hub-Signature-256` APP_SECRET ile doğrulanır (hatalıysa 432); şifre çözülemezse 421; geçersiz ya da süresi geçmiş flow_token 427. ping, INIT, data_exchange, BACK ve hata bildirimleri karşılanır.
+- **flow_token:** işletme kimliği + müşteri anahtarı, HMAC-SHA256 ile imzalı, 24 saat geçerli. Sunucu yalnızca kendi ürettiğini kabul eder.
+- **Anahtarlar:** İlk çalışmada veritabanı klasöründe (`/app/data`) `flows_private.pem` (600 izinli), `flows_public.pem` ve `flows_token.key` (600) üretilir. Repoya ve kayıtlara yazılmaz; kalıcı depolama silinirse yeniden üretilir ve form yeniden kurulmalıdır.
+- **Kurulum (yönetim paneli, yalnızca yönetici):** İşletme düzenleme sayfasında "WhatsApp formu" bölümü: WABA kimliğini kaydedin, "WhatsApp formunu kur" ile public key numaraya yüklenir (`/{PHONE_NUMBER_ID}/whatsapp_business_encryption`), form WABA altında oluşturulur ya da güncellenir ve uç nokta bağlanır; Meta'nın doğrulama hataları ekranda gösterilir. "Yayınla" geri alınamaz ve onay kutusu ister; yayınlanan form değiştirilemediği için sonraki kurulum yeni bir taslak oluşturur. Graph API çağrıları sunucudaki `WHATSAPP_TOKEN` ile yapılır.
+
 ## Kalıcı depolama (önemli)
 
 Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya **Persistent Storage** ekleyip hedef yolu `/app/data` yapın. Eklenmezse her yeni yayında randevular silinir.

@@ -2,6 +2,7 @@
 // router.js bu modülü çağırır; burada yalnızca bu özelliklere ait sayfalar vardır.
 const crypto = require("crypto");
 const yon = require("../yonetim");
+const flows = require("../flows");
 const auth = require("./auth");
 const pdb = require("./db");
 const views = require("./views");
@@ -282,6 +283,43 @@ function createYonetim(db, kit) {
     return r.redirect("/panel/giris?m=sifirlandi");
   }
 
+  // ---- WhatsApp formu (Flow): WABA kimliği, kurulum ve yayınlama. Yalnızca yönetici; POST'larda CSRF router'da.
+  const flowCfg = kit.flows || {};
+  const flowInfo = (b) => ({ wabaId: b.waba_id || "", flowId: b.flow_id || "", status: b.flow_status || "", ready: !!(flowCfg.publicPem && flowCfg.graphToken) });
+
+  async function flowAction(r, ctx, { id, action, body, t }) {
+    const b = yon.getBusinessRow(db, id);
+    if (!b) return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/yonetim", label: "Yönetime dön" }));
+    const back = `/panel/yonetim/isletmeler/${b.id}`;
+    const result = (title, { ok, steps = [], validation = [], note = "" }) =>
+      r.send(ok ? 200 : 400, yv.flowResultPage(ctx, { title, ok, steps, validation, note, backHref: back }));
+    if (action === "waba") {
+      const waba = String(body.waba_id || "").replace(/\s+/g, "");
+      if (waba && !/^\d{5,30}$/.test(waba)) return result("WABA kimliği", { ok: false, steps: [{ label: "WABA kimliği", ok: false, detail: "Sadece rakamlardan oluşmalı (5–30 hane)." }] });
+      flows.setWaba(db, b.id, waba);
+      log(`Yönetim: işletme #${b.id} WABA kimliği güncellendi`);
+      return r.redirect(`${back}?f=waba`);
+    }
+    if (!flowCfg.publicPem) return result("WhatsApp formu", { ok: false, steps: [{ label: "Şifreleme anahtarı", ok: false, detail: "Sunucuda form anahtarı oluşturulamadı; kayıtlara bakın." }] });
+    if (action === "kur") {
+      const res = await flows.setupFlow({ business: b, token: flowCfg.graphToken, publicPem: flowCfg.publicPem, endpointUri: flowCfg.endpointUri, base: flowCfg.graphBase, fetch: flowCfg.graphFetch });
+      if (res.flowId) flows.setFlow(db, b.id, { flowId: res.flowId, status: "draft", nowMs: t });
+      log(`Yönetim: işletme #${b.id} WhatsApp formu kurulumu ${res.ok ? "tamam" : "hatalı"}`);
+      return result("WhatsApp formu kurulumu", {
+        ...res,
+        note: res.ok ? "Form taslak olarak hazır. Bot şimdiden test için taslak formu gönderir; müşterilere açmak için Yayınla'ya basın." : "",
+      });
+    }
+    // yayinla
+    if (!b.flow_id || b.flow_status !== "draft") return result("Yayınla", { ok: false, steps: [{ label: "Yayınlama", ok: false, detail: "Yayınlanacak taslak form yok. Önce \"WhatsApp formunu kur\" düğmesine basın." }] });
+    if (body.onay !== "1") return result("Yayınla", { ok: false, steps: [{ label: "Onay", ok: false, detail: "Yayınlama geri alınamaz. Onay kutusunu işaretleyip tekrar deneyin." }] });
+    const p = await flows.publishFlow({ flowId: b.flow_id, token: flowCfg.graphToken, base: flowCfg.graphBase, fetch: flowCfg.graphFetch });
+    if (!p.ok) return result("Yayınla", { ok: false, steps: [{ label: "Yayınlama", ok: false, detail: p.detail }] });
+    flows.setFlow(db, b.id, { flowId: b.flow_id, status: "published", nowMs: t });
+    log(`Yönetim: işletme #${b.id} WhatsApp formu yayınlandı`);
+    return r.redirect(`${back}?f=yayinlandi`);
+  }
+
   // ---- Yönetim (yalnızca yönetici; router rolü kontrol eder)
   function adminRoute(r, ctx, { path, url, method, body, t }) {
     const notFound = () => r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/yonetim", label: "Yönetime dön" }));
@@ -318,13 +356,18 @@ function createYonetim(db, kit) {
       if (method === "GET") {
         const m = url && url.searchParams.get("m");
         const flash = m === "olustu" ? "İşletme oluşturuldu." : m === "kaydedildi" ? "Değişiklikler kaydedildi." : null;
-        return r.send(200, yv.businessEditPage(ctx, { id: current.id, values: formValuesOf(current), kurucuLeft: yon.kurucuLeft(db), users, flash }));
+        const fm = url && url.searchParams.get("f");
+        const fflash = fm === "waba" ? "WABA kimliği kaydedildi." : fm === "yayinlandi" ? "WhatsApp formu yayınlandı." : null;
+        return r.send(200, yv.businessEditPage(ctx, { id: current.id, values: formValuesOf(current), kurucuLeft: yon.kurucuLeft(db), users, flash: flash || fflash, flow: flowInfo(current) }));
       }
       const v = validateBusinessForm(db, body, { current, nowMs: t });
-      if (v.error) return r.send(400, yv.businessEditPage(ctx, { id: current.id, values: v.values, error: v.error, kurucuLeft: yon.kurucuLeft(db), users }));
+      if (v.error) return r.send(400, yv.businessEditPage(ctx, { id: current.id, values: v.values, error: v.error, kurucuLeft: yon.kurucuLeft(db), users, flow: flowInfo(current) }));
       yon.updateBusinessAdmin(db, current.id, v.business);
       log(`Yönetim: işletme #${current.id} güncellendi (durum ${v.business.status}, paket ${v.business.plan})`);
       return r.redirect(`/panel/yonetim/isletmeler/${current.id}?m=kaydedildi`);
+    }
+    if ((mm = /^\/panel\/yonetim\/isletmeler\/(\d{1,12})\/form\/(waba|kur|yayinla)$/.exec(path)) && method === "POST") {
+      return flowAction(r, ctx, { id: Number(mm[1]), action: mm[2], body, t });
     }
     if ((mm = /^\/panel\/yonetim\/isletmeler\/(\d{1,12})\/davet$/.exec(path)) && method === "POST") {
       const b = yon.getBusinessRow(db, Number(mm[1]));

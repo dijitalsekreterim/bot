@@ -12,6 +12,7 @@ const yon = require("../yonetim");
 const yv = require("./yonetim-views");
 const { createYonetim, FLASH: YON_FLASH } = require("./yonetim");
 const calendar = require("./calendar");
+const flows = require("../flows");
 const { freeSlotsForDay, staffCandidatesAt } = require("../slots");
 const staffMod = require("../staff");
 const staffPage = require("./staff-page");
@@ -218,6 +219,7 @@ function createPanel(db, opts = {}) {
   notify.migrate(db);
   bizinfo.migrate(db);
   yon.migrate(db); // roller, işletme durumu/paketi, davet ve şifre bağlantıları
+  flows.migrate(db); // WhatsApp formu (Flow) alanları
   const setupToken = pdb.issueSetupToken(db, now());
   if (setupToken) log(`Panel kurulum bağlantısı: ${base}/panel/kurulum?t=${setupToken}`);
 
@@ -231,7 +233,9 @@ function createPanel(db, opts = {}) {
 
   const sessionCookie = (id) => auth.cookie(SESSION_COOKIE, id, { maxAgeSec: SESSION_MS / 1000, secure });
   const clearCookie = (name) => auth.cookie(name, "", { maxAgeSec: 0, secure });
-  const ext = createYonetim(db, { base, secure, preCookie: PRE_COOKIE, sessionMs: SESSION_MS, sessionCookie, loadSession: (c, t, r) => loadSession(c, t, r), normalizePhone, log });
+  // WhatsApp formu (Flows): public key, Graph API token'ı ve uç nokta adresi (yalnızca yönetim düğmeleri kullanır)
+  const flowsCfg = { ...(opts.flows || {}), endpointUri: `${base}/flows` };
+  const ext = createYonetim(db, { base, secure, preCookie: PRE_COOKIE, sessionMs: SESSION_MS, sessionCookie, loadSession: (c, t, r) => loadSession(c, t, r), normalizePhone, log, flows: flowsCfg });
 
   async function handle(req, res) {
     const setCookies = [];

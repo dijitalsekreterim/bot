@@ -6,7 +6,8 @@ const nlu = require("./nlu");
 const { freeSlotsForDay, staffCandidatesAt } = require("./slots");
 const staffMod = require("./staff");
 const { ctaReply } = require("./whatsapp");
-const { buttonsReply, listReply, paginate } = require("./interactive");
+const { buttonsReply, listReply, flowReply, paginate } = require("./interactive");
+const flowtoken = require("./flowtoken");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate, fmtDateShort } = require("./time");
 const notify = require("./notify");
 
@@ -454,6 +455,27 @@ function showServices(ctx, services, pend = {}, page = 0, { body = "Hangi hizmet
   return show(ctx, S.SERVICE, data, listReply(body, "Hizmet seç", rows, { hint }));
 }
 
+// İşletmenin WhatsApp formu (Flow) kuruluysa formu açan mesaj; yedek olarak düğmeli/listeli akış (fallback).
+// Flow yoksa, anahtar hazır değilse null. Oturum yedeğin durumunda kalır: müşteri yazarak da devam edebilir.
+const FLOW_STATUSES = new Set(["draft", "published"]);
+const flowReady = (b) => !!b.flow_id && FLOW_STATUSES.has(b.flow_status) && flowtoken.ready();
+function flowOffer(ctx, fallback) {
+  const b = ctx.business;
+  if (!flowReady(b)) return null;
+  try {
+    return flowReply({
+      body: `${b.name} randevu formunu açmak için aşağıdaki düğmeye dokunun.\n\nİsterseniz buraya yazarak da devam edebilirsiniz (ör. "yarın 15:00").`,
+      button: "📅 Randevu al",
+      flowId: b.flow_id,
+      token: flowtoken.makeToken(b.id, ctx.phone, ctx.nowMs),
+      draft: b.flow_status === "draft",
+      fallback,
+    });
+  } catch {
+    return null;
+  }
+}
+
 function startBooking(ctx, pend = {}) {
   const limit = overLimit(ctx);
   if (limit) return limit;
@@ -462,7 +484,10 @@ function startBooking(ctx, pend = {}) {
     ctx.save(S.MENU);
     return ["Şu an online randevu alınamıyor, lütfen işletmeyi arayın."];
   }
-  return showServices(ctx, services, pend);
+  const normal = showServices(ctx, services, pend);
+  const hasPend = pend.day != null || pend.h != null || pend.period || pend.staffId != null || pend.staffAny || pend.staffPrefer != null;
+  const offer = hasPend ? null : flowOffer(ctx, normal[0]);
+  return offer ? [offer] : normal;
 }
 
 // Bugün hâlâ randevu verilebilir mi (çalışma saati açısından)
@@ -497,6 +522,8 @@ function bookFromText(ctx, { onlyIfCue = false } = {}) {
   const limit = overLimit(ctx);
   if (limit) return limit;
   if (!services.length) return startBooking(ctx);
+  // "randevu almak istiyorum" gibi ipuçsuz istek: form kuruluysa form (tek hizmet olsa da)
+  if (!sm.service && !sm.candidates && !hasWhen && !ps.hit && services.length === 1 && flowReady(ctx.business)) return startBooking(ctx);
   if (sm.service) return advance(ctx, sm.service, pend);
   if (sm.candidates) return askAmbiguous(ctx, sm.candidates, pend);
   if (services.length === 1) return advance(ctx, services[0], pend);
@@ -862,11 +889,16 @@ function book(ctx, service, dayStart, startMs) {
   ctx.save(S.MENU);
   const row = info.mode ? ctx.db.prepare("SELECT staff_id FROM appointments WHERE id = ?").get(id) : null;
   const who = row ? staffName(ctx, row.staff_id) : null;
-  return [
+  return [bookedText({ serviceName: service.name, startMs, who, businessName: ctx.business.name })];
+}
+
+// Randevu onay mesajı (sohbette ve WhatsApp formunda aynı)
+function bookedText({ serviceName, startMs, who, businessName }) {
+  return (
     `✅ Randevunuz oluşturuldu!\n\n` +
-      `📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}\n${who ? `👤 ${who}\n` : ""}📍 ${ctx.business.name}\n\n` +
-      `İptal etmek isterseniz "3" yazabilirsiniz.`,
-  ];
+    `📋 ${serviceName}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}\n${who ? `👤 ${who}\n` : ""}📍 ${businessName}\n\n` +
+    `İptal etmek isterseniz "3" yazabilirsiniz.`
+  );
 }
 
 // ---- Randevularım
@@ -988,4 +1020,4 @@ function onCancelConfirm(ctx) {
   return ['İptal için "1" ya da "evet", vazgeçmek için "2" ya da "hayır" yazın.'];
 }
 
-module.exports = { handleMessage, normalize, pickNumber, S };
+module.exports = { handleMessage, normalize, pickNumber, bookedText, S };
