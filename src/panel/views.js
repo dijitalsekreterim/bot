@@ -191,11 +191,11 @@ function apptItem(a, nowMs) {
 <div class="s">${statusBadge(a, nowMs)}${canCancel ? html`<a class="btn ghost sm" href="/panel/randevular/${a.id}/iptal">İptal et</a>` : ""}</div></li>`;
 }
 
-function appointmentsPage(ctx, { filter, groups, counts, nowMs, staff = [], staffId = null }) {
+function appointmentsPage(ctx, { filter, groups, counts, nowMs, staff = [], staffId = null, toggle = "" }) {
   const pq = staffId != null ? `&p=${staffId}` : "";
   const body = html`<h1>Randevular</h1>
 <div class="stats"><div class="stat"><b>${counts.today}</b><span>Bugün</span></div><div class="stat"><b>${counts.week}</b><span>Bu hafta</span></div></div>
-<div class="filters">${FILTERS.map(([k, label]) => html`<a href="/panel/randevular?g=${k}${pq}"${raw(k === filter ? ' class="on"' : "")}>${label}</a>`)}</div>
+${toggle}<div class="filters">${FILTERS.map(([k, label]) => html`<a href="/panel/randevular?g=${k}${pq}"${raw(k === filter ? ' class="on"' : "")}>${label}</a>`)}</div>
 ${staff.length
   ? html`<div class="filters"><a href="/panel/randevular?g=${filter}"${raw(staffId == null ? ' class="on"' : "")}>Tüm personel</a>${staff.map(
       (s) => html`<a href="/panel/randevular?g=${filter}&p=${s.id}"${raw(s.id === staffId ? ' class="on"' : "")}>${s.name}</a>`
@@ -206,6 +206,16 @@ ${groups.length
   : html`<div class="card empty">${filter === "gecmis" ? "Son 30 günde randevu yok." : "Bu aralıkta randevu yok."}</div>`}
 <div class="actions"><a class="btn accent" href="/panel/randevular/yeni">+ Randevu ekle</a></div>`;
   return layout({ ...ctx, active: "randevular" }, "Randevular", body);
+}
+
+// Randevu ayrıntısı (takvimde kutuya dokununca); iptal edilebiliyorsa mevcut iptal ekranına bağlantı
+function detailPage(ctx, { appt, nowMs }) {
+  const canCancel = appt.status === "confirmed" && appt.end_ms > nowMs;
+  const body = html`<h1>Randevu</h1>
+<div class="card"><p><b>${appt.service_name}</b>${appt.staff_name ? html` · ${appt.staff_name}` : ""} ${statusBadge(appt, nowMs)}<br>${fmtDate(appt.start_ms)}, ${fmtTime(appt.start_ms)}–${fmtTime(appt.end_ms)}<br>
+${appt.customer_name || appt.known_name || "İsimsiz müşteri"} · <span class="muted">${phoneLabel(appt)}</span></p>
+<div class="actions">${canCancel ? html`<a class="btn danger" href="/panel/randevular/${appt.id}/iptal">İptal et</a>` : ""}<a class="btn ghost" href="/panel/randevular">Randevulara dön</a></div></div>`;
+  return layout({ ...ctx, active: "randevular" }, "Randevu", body);
 }
 
 function cancelPage(ctx, { appt, canNotify }) {
@@ -337,6 +347,7 @@ module.exports = {
   setupPage,
   appointmentsPage,
   cancelPage,
+  detailPage,
   newAppointmentPage,
   servicesPage,
   serviceFormPage,

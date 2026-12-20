@@ -525,7 +525,7 @@ test("sahip iptali: durum iptal olur, isteğe bağlı WhatsApp bildirimi", async
     const id2 = book(env, env.A, "11:00", "Veli", "TR.999"); // telefonu bilinmiyor
     const id3 = book(env, env.A, "12:00", "Can", "905551234567");
 
-    const list = await c.get("/panel/randevular");
+    const list = await c.get("/panel/randevular?v=liste");
     assert.match(list.text, /\+905301112233/);
     assert.match(list.text, /WhatsApp kullanıcısı/);
 
@@ -592,7 +592,7 @@ test("randevu listesi: gün grupları, filtreler ve sayılar", async () => {
     book(env, env.A, "10:00", "Yarınki", "905551112233", 22);
     book(env, env.A, "10:00", "Gelecek Hafta", "905551112233", 29);
     const past = book(env, env.A, "10:00", "Geçen Hafta", "905551112233", 14);
-    const all = await c.get("/panel/randevular");
+    const all = await c.get("/panel/randevular?v=liste");
     assert.match(all.text, /Bugün · 21 Aralık Pazartesi/);
     assert.match(all.text, /Yarın · 22 Aralık Salı/);
     assert.match(all.text, /Gelecek Hafta/);

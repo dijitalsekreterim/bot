@@ -35,7 +35,7 @@ const FLASH = {
 // Askıdaki / süresi dolmuş işletmede izin verilen istekler (görüntüleme + hesap güvenliği)
 const READ_PAGES = new Set(["/panel", "/", "/panel/randevular", "/panel/hizmetler", "/panel/personel", "/panel/saatler", "/panel/ayarlar", "/panel/bilgiler", "/panel/bildirimler", "/panel/sifre", "/panel/abonelik"]);
 const WRITE_OK = new Set(["/panel/cikis", "/panel/sifre"]);
-const allowedWhenBlocked = (path, method) => (method === "GET" ? READ_PAGES.has(path) : WRITE_OK.has(path));
+const allowedWhenBlocked = (path, method) => (method === "GET" ? READ_PAGES.has(path) || /^\/panel\/randevular\/\d{1,12}$/.test(path) : WRITE_OK.has(path));
 
 // Ortak doğrulama: yönetici işletme formu
 function validateBusinessForm(db, body, { current = null, nowMs }) {

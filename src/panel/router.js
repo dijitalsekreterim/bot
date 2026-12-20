@@ -11,6 +11,7 @@ const notify = require("../notify");
 const yon = require("../yonetim");
 const yv = require("./yonetim-views");
 const { createYonetim, FLASH: YON_FLASH } = require("./yonetim");
+const calendar = require("./calendar");
 const { freeSlotsForDay, staffCandidatesAt } = require("../slots");
 const staffMod = require("../staff");
 const staffPage = require("./staff-page");
@@ -303,9 +304,15 @@ function createPanel(db, opts = {}) {
       return r.redirect("/panel/giris?m=cikis");
     }
 
-    if (path === "/panel/randevular" && method === "GET") return listPage(r, ctx, url, t);
+    if (path === "/panel/randevular" && method === "GET") return listPage(r, ctx, url, t, cookies);
 
-    if (path === "/panel/randevular/yeni") return newAppointment(r, ctx, method, body, t);
+    if (path === "/panel/randevular/yeni") return newAppointment(r, ctx, method, body, t, url);
+
+    if ((mm = /^\/panel\/randevular\/(\d{1,12})$/.exec(path)) && method === "GET") {
+      const appt = pdb.getAppointment(db, bid, Number(mm[1]));
+      if (!appt) return r.send(404, views.messagePage("Bulunamadı", "Bu randevu bulunamadı.", { href: "/panel/randevular", label: "Randevulara dön" }));
+      return r.send(200, views.detailPage(ctx, { appt, nowMs: t }));
+    }
 
     if ((mm = /^\/panel\/randevular\/(\d{1,12})\/iptal$/.exec(path))) {
       const appt = pdb.getAppointment(db, bid, Number(mm[1]));
@@ -515,17 +522,31 @@ function createPanel(db, opts = {}) {
     return r.redirect("/panel/randevular?m=kurulum");
   }
 
-  function listPage(r, ctx, url, t) {
+  function listPage(r, ctx, url, t, cookies) {
     const bid = ctx.business.id;
     const today = startOfLocalDay(t);
     const weekStart = today - ((localParts(t).weekday + 6) % 7) * DAY_MS; // Pazartesi
     const weekEnd = weekStart + 7 * DAY_MS;
-    const g = url.searchParams.get("g");
-    const filter = ["bugun", "hafta", "tumu", "gecmis"].includes(g) ? g : "tumu";
     // Personel filtresi: yalnızca bu işletmenin personeli kabul edilir
     const staff = staffMod.listStaff(db, bid);
     const pid = intIn(url.searchParams.get("p"), 1, 1e12);
     const staffId = pid && staff.some((s) => s.id === pid) ? pid : null;
+    const counts = {
+      today: pdb.countConfirmed(db, bid, today, today + DAY_MS, staffId),
+      week: pdb.countConfirmed(db, bid, weekStart, weekEnd, staffId),
+    };
+    // Liste / Takvim: seçim çerezde hatırlanır (varsayılan haftalık takvim)
+    const pick = calendar.pickView(url, cookies[calendar.VIEW_COOKIE]);
+    if (pick.change) r.setCookies.push(auth.cookie(calendar.VIEW_COOKIE, pick.change, { maxAgeSec: 365 * 24 * 3600, secure }));
+    if (pick.view !== "liste") {
+      const d = parseDate(url.searchParams.get("d"));
+      let anchor = d ? localToMs(d.y, d.mo, d.d, "12:00") : t;
+      if (Math.abs(anchor - t) > 2 * 365 * DAY_MS) anchor = t;
+      const cal = calendar.build(db, ctx.business, { view: pick.view, anchorMs: anchor, staffId, nowMs: t });
+      return r.send(200, calendar.calendarPage(ctx, cal, { counts }));
+    }
+    const g = url.searchParams.get("g");
+    const filter = ["bugun", "hafta", "tumu", "gecmis"].includes(g) ? g : "tumu";
     let list;
     if (filter === "bugun") list = pdb.listAppointments(db, bid, today, today + DAY_MS, false, staffId);
     else if (filter === "hafta") list = pdb.listAppointments(db, bid, today, weekEnd, false, staffId);
@@ -544,19 +565,24 @@ function createPanel(db, opts = {}) {
       }
       grp.items.push(a);
     }
-    const counts = {
-      today: pdb.countConfirmed(db, bid, today, today + DAY_MS, staffId),
-      week: pdb.countConfirmed(db, bid, weekStart, weekEnd, staffId),
-    };
-    return r.send(200, views.appointmentsPage(ctx, { filter, groups, counts, nowMs: t, staff, staffId }));
+    return r.send(200, views.appointmentsPage(ctx, { filter, groups, counts, nowMs: t, staff, staffId, toggle: calendar.viewToggle("liste", staffId != null ? `&p=${staffId}` : "") }));
   }
 
-  function newAppointment(r, ctx, method, body, t) {
+  function newAppointment(r, ctx, method, body, t, url) {
     const business = ctx.business;
     const services = pdb.listServices(db, business.id);
     const staff = staffMod.listStaff(db, business.id, { activeOnly: true });
     const minDate = isoDate(t);
-    if (method === "GET") return r.send(200, views.newAppointmentPage(ctx, { services, minDate, staff }));
+    if (method === "GET") {
+      // Takvimde boş hücreden gelince gün, saat ve (filtre varsa) personel dolu gelir
+      const q = url.searchParams;
+      const values = {};
+      if (parseDate(q.get("date"))) values.date = q.get("date");
+      if (HHMM.test(q.get("time") || "")) values.time = q.get("time");
+      const sid = intIn(q.get("staff_id"), 1, 1e12);
+      if (sid && staff.some((s) => s.id === sid)) values.staff_id = String(sid);
+      return r.send(200, views.newAppointmentPage(ctx, { services, values, minDate, staff }));
+    }
 
     const values = {
       service_id: String(body.service_id || ""),
