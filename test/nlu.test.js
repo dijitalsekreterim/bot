@@ -303,7 +303,8 @@ test("SSS: adres + harita bağlantısı düğmeli, adres ve yorum birlikte iki m
   let out = say("Adresi alabilir miyim");
   assert.equal(out.length, 1);
   assert.equal(out[0].button, "🗺️ Yol tarifi al");
-  assert.equal(out[0].url, "https://share.google/abc");
+  assert.match(out[0].url, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/); // share.google arama sayfasına gider, yerine Haritalar yol tarifi
+  assert.ok(decodeURIComponent(out[0].url).includes("Fatih Mah. Kütahya"));
   assert.match(out[0].body, /Fatih Mah\. Kütahya/);
   assert.ok(!out[0].body.includes("share.google"));
   out = say("adres ve google yorum");
@@ -313,4 +314,13 @@ test("SSS: adres + harita bağlantısı düğmeli, adres ve yorum birlikte iki m
   assert.equal(typeof out[0], "string");
   assert.match(out[0], /Hizmetlerimiz/);
   assert.equal(out[1].button, "🗺️ Yol tarifi al");
+});
+
+test("harita bağlantısı: uygulamayı açan bağlantı aynen kullanılır", () => {
+  const nlu = require("../src/nlu");
+  assert.equal(nlu.mapsUrlOf({ maps_url: "https://maps.app.goo.gl/xyz", address: "X" }), "https://maps.app.goo.gl/xyz");
+  assert.equal(nlu.mapsUrlOf({ maps_url: "https://www.google.com/maps/place/abc", address: "" }), "https://www.google.com/maps/place/abc");
+  assert.equal(nlu.mapsUrlOf({ maps_url: "https://share.google/abc", address: "" }), "https://share.google/abc");
+  assert.equal(nlu.mapsUrlOf({ maps_url: "", address: "" }), "");
+  assert.match(nlu.mapsUrlOf({ name: "Santana Kuaför", maps_url: "", address: "Fatih Mah." }), /destination=Santana%20Kuaf%C3%B6r%2C%20Fatih%20Mah\./);
 });

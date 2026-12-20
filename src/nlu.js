@@ -378,7 +378,28 @@ const filled = (v) => typeof v === "string" && v.trim() !== "";
 const REVIEW_BUTTON = "⭐ Yorum yaz";
 const REVIEW_BODY = "⭐ Bizi Google'da değerlendirir misiniz?\n\nAşağıdaki düğmeye dokunarak birkaç saniyede yıldız verip yorum yazabilirsiniz. Şimdiden teşekkür ederiz 🙏";
 const MAPS_BUTTON = "🗺️ Yol tarifi al";
-const mapsUrlOf = (b) => (b && httpsUrl(b.maps_url) ? b.maps_url.trim() : "");
+// Yol tarifi düğmesi Google Haritalar'ı doğrudan açmalı. maps.app.goo.gl ve google.com/maps
+// bağlantıları uygulamayı açar; share.google, g.page gibi paylaşım bağlantıları ise arama sayfasına
+// gider. O durumda (ve hiç bağlantı yokken) adres doluysa resmi Haritalar yol tarifi adresi kurulur.
+function opensMapsApp(u) {
+  try {
+    const x = new URL(u);
+    const h = x.hostname.toLowerCase();
+    return h === "maps.app.goo.gl" || h === "maps.google.com" || (/(^|\.)google\.(com|com\.tr)$/.test(h) && x.pathname.startsWith("/maps"));
+  } catch {
+    return false;
+  }
+}
+function mapsUrlOf(b) {
+  if (!b) return "";
+  const given = httpsUrl(b.maps_url) ? b.maps_url.trim() : "";
+  if (given && opensMapsApp(given)) return given;
+  if (filled(b.address)) {
+    const dest = [b.name, b.address.trim()].filter(Boolean).join(", ");
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`;
+  }
+  return given;
+}
 const addressBody = (b) => (filled(b && b.address) ? `📍 Adresimiz:\n${b.address.trim()}` : `📍 ${(b && b.name) || "İşletmemiz"} haritada:`);
 const reviewUrlOf = (b) => (b && httpsUrl(b.review_url) ? b.review_url.trim() : "");
 

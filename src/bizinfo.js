@@ -76,6 +76,7 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}
 <input id="address" type="text" name="address" value="${values.address || ""}" maxlength="${LIMITS.address}" placeholder="Mahalle, cadde, no, ilçe/il">
 <label for="maps_url">Google Maps bağlantısı</label>
 <input id="maps_url" type="url" name="maps_url" value="${values.maps_url || ""}" maxlength="${LIMITS.maps_url}" placeholder="https://maps.app.goo.gl/...">
+<p class="muted">İsteğe bağlı. Google Haritalar uygulamasında işletmenizi açıp "Paylaş"a basınca çıkan https://maps.app.goo.gl/... bağlantısını yapıştırın. Boş bırakırsanız müşteriye adresinize göre yol tarifi düğmesi gönderilir.</p>
 <label for="phone_display">Telefon</label>
 <input id="phone_display" type="tel" name="phone_display" value="${values.phone_display || ""}" maxlength="${LIMITS.phone_display}" placeholder="0274 123 45 67">
 <label for="review_url">Google yorum bağlantısı</label>
