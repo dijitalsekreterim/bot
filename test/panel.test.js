@@ -632,3 +632,34 @@ test("yardımcılar: saat formu ve telefon biçimi", () => {
   assert.ok(normalizePhone("+0532123456").error);
   assert.equal(normalizePhone("0044 20 7946 0958").phone, "442079460958");
 });
+
+test("işletme bilgileri sayfası: kaydet, doğrula, kaçış, CSRF, işletmeye özel", async () => {
+  const env = await start();
+  try {
+    const c = await setupOwner(env);
+    const page = await c.get("/panel/bilgiler");
+    assert.equal(page.status, 200);
+    assert.match(page.text, /href="\/panel\/bilgiler" class="on">İşletme bilgileri/);
+    assert.match((await c.get("/panel/randevular")).text, /href="\/panel\/bilgiler"/);
+    assert.equal((await c.post("/panel/bilgiler", { address: "x" })).status, 403);
+
+    const bad = await c.submit("/panel/bilgiler", "/panel/bilgiler", { address: '"><script>x</script>', maps_url: "javascript:alert(1)" });
+    assert.equal(bad.status, 400);
+    assert.match(bad.text, /https:\/\//);
+    assert.doesNotMatch(bad.text, /<script>x/);
+    assert.match(bad.text, /&lt;script&gt;/);
+
+    const ok = await c.submit("/panel/bilgiler", "/panel/bilgiler", { address: "Fatih Mah. No 5", maps_url: "https://maps.app.goo.gl/x", phone_display: "0274 123 45 67", about: "Merhaba <b>" });
+    assert.equal(ok.status, 303);
+    const again = await c.get(ok.location);
+    assert.match(again.text, /kaydedildi/);
+    assert.match(again.text, /Merhaba &lt;b&gt;/);
+    const row = env.db.prepare("SELECT address, maps_url, phone_display, about FROM businesses WHERE id = ?").get(env.A);
+    assert.equal(row.address, "Fatih Mah. No 5");
+    assert.equal(row.maps_url, "https://maps.app.goo.gl/x");
+    const other = env.db.prepare("SELECT address FROM businesses WHERE id = ?").get(env.B);
+    assert.equal(other.address, null);
+  } finally {
+    await env.close();
+  }
+});

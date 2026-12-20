@@ -43,8 +43,8 @@ h2{font-size:17px;margin:20px 0 8px;color:#0B5D74}
 .flash.ok{background:#E6F4F7;border:1px solid #9FD3DF;color:#0B5D74}
 .flash.err{background:#FFF1E8;border:1px solid #FDBA8C;color:#9A3412}
 label{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}
-input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=time],input[type=tel],select{width:100%;padding:11px 12px;border:1px solid #BCCCD1;border-radius:10px;font:inherit;background:#fff}
-input:focus,select:focus{outline:2px solid #0E7490;border-color:#0E7490}
+input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=time],input[type=tel],input[type=url],textarea,select{width:100%;padding:11px 12px;border:1px solid #BCCCD1;border-radius:10px;font:inherit;background:#fff}
+input:focus,textarea:focus,select:focus{outline:2px solid #0E7490;border-color:#0E7490}
 .check{display:flex;gap:8px;align-items:center;font-weight:500;margin:12px 0}
 .check input{width:20px;height:20px}
 .btn{display:inline-block;background:#0E7490;color:#fff;border:0;border-radius:10px;padding:12px 18px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none;text-align:center}
@@ -95,6 +95,7 @@ const TABS = [
   ["hizmetler", "/panel/hizmetler", "Hizmetler"],
   ["saatler", "/panel/saatler", "Çalışma saatleri"],
   ["bildirimler", "/panel/bildirimler", "Bildirimler"],
+  ["bilgiler", "/panel/bilgiler", "İşletme bilgileri"],
   ["ayarlar", "/panel/ayarlar", "Ayarlar"],
 ];
 

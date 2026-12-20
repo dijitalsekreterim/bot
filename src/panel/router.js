@@ -6,6 +6,7 @@ const pdb = require("./db");
 const auth = require("./auth");
 const views = require("./views");
 const notifyPage = require("./notify-page");
+const bizinfo = require("../bizinfo");
 const notify = require("../notify");
 const { freeSlotsForDay } = require("../slots");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
@@ -200,6 +201,7 @@ function createPanel(db, opts = {}) {
 
   pdb.migrate(db);
   notify.migrate(db);
+  bizinfo.migrate(db);
   const setupToken = pdb.issueSetupToken(db, now());
   if (setupToken) log(`Panel kurulum bağlantısı: ${base}/panel/kurulum?t=${setupToken}`);
 
@@ -294,6 +296,7 @@ function createPanel(db, opts = {}) {
       return r.redirect(`/panel/randevular?m=${ok ? "iptal_bildirildi" : "iptal_bildirilemedi"}`);
     }
 
+    if (path === "/panel/bilgiler") return bizinfo.handle(r, ctx, { db, method, body, url });
     if (path === "/panel/bildirimler" || path === "/panel/bildirimler/test") return notifyPage.handle(r, ctx, { db, path, method, body, url, t });
 
     if (path === "/panel/hizmetler" && method === "GET") {

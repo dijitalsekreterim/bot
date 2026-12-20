@@ -86,7 +86,7 @@ const L = {
   hours: ["calisma saat", "calisma gun", "kacta acil", "kacta acik", "kacta kapan", "kaca kadar", "acik mi", "acik misiniz", "acikmisiniz", "acikmi", "kapali mi",
     "kapali misiniz", "kapalimisiniz", "acilis", "kapanis", "mesai", "saatleriniz", "saatler=", "hangi gunler", "calisiyor musunuz", "calisiyormusunuz", "calisiyor mu"],
   phone: ["telefon", "tel no", "tel numara", "numaraniz", "numara=", "numarasi", "iletisim", "ulasabilir", "ulasmak", "arayabilir", "nasil arar", "sizi ara"],
-  about: ["hakkinda", "kimsiniz", "nesiniz", "tanit", "ne is yap", "kim bu"],
+  about: ["hakkinda", "hakkiniz", "isletme hakk", "kimsiniz", "nesiniz", "tanit", "ne is yap", "kim bu"],
   yes: ["evet", "evt=", "tamam", "tmm=", "tmam", "olur=", "olurr", "onay", "ok=", "okey", "okay", "tabi", "aynen", "uygun", "kabul", "dogru", "e=", "he=", "hee", "yes="],
   no: ["hayir", "hyr=", "yok=", "olmaz", "degil", "olmasin", "istemem", "istemiyorum", "vazgec", "gerek yok", "no="],
 };

@@ -402,6 +402,10 @@ function onConfirm(ctx) {
   }
   if (yn === "yes") return book(ctx, service, dayStart, startMs);
   if (yn === "mixed") return ['Emin olamadım 🙂 Onaylamak için "1" ya da "evet", başka saat için "2" yazın.'];
+  if (/(^| )emin/.test(k)) {
+    ctx.save(S.CONFIRM, ctx.data);
+    return [`Evet 🙂 ${service.name}, ${fmtDate(startMs)} ${fmtTime(startMs)} saati şu an boş. Onaylamak için "1" ya da "evet", başka saat için "2" yazın.`];
+  }
 
   if (!ctx.I.faq.length && !ctx.I.cancel) {
     const when = extractWhen(ctx, k);
