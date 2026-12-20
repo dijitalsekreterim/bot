@@ -377,6 +377,9 @@ const filled = (v) => typeof v === "string" && v.trim() !== "";
 
 const REVIEW_BUTTON = "⭐ Yorum yaz";
 const REVIEW_BODY = "⭐ Bizi Google'da değerlendirir misiniz?\n\nAşağıdaki düğmeye dokunarak birkaç saniyede yıldız verip yorum yazabilirsiniz. Şimdiden teşekkür ederiz 🙏";
+const MAPS_BUTTON = "🗺️ Yol tarifi al";
+const mapsUrlOf = (b) => (b && httpsUrl(b.maps_url) ? b.maps_url.trim() : "");
+const addressBody = (b) => (filled(b && b.address) ? `📍 Adresimiz:\n${b.address.trim()}` : `📍 ${(b && b.name) || "İşletmemiz"} haritada:`);
 const reviewUrlOf = (b) => (b && httpsUrl(b.review_url) ? b.review_url.trim() : "");
 
 function faqAnswer(kind, business, services) {
@@ -439,6 +442,9 @@ module.exports = {
   hoursText,
   faqAnswer,
   reviewUrlOf,
+  mapsUrlOf,
+  addressBody,
+  MAPS_BUTTON,
   REVIEW_BODY,
   REVIEW_BUTTON,
   httpsUrl,

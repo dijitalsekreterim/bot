@@ -296,3 +296,21 @@ test("SSS: yorum bağlantısı varken düğmeli cevap döner", () => {
   assert.equal(out[0].url, "https://g.page/r/abc/review");
   assert.ok(!out[0].body.includes("g.page"));
 });
+
+test("SSS: adres + harita bağlantısı düğmeli, adres ve yorum birlikte iki mesaj", () => {
+  const env = setup({ address: "Fatih Mah. Kütahya", maps_url: "https://share.google/abc", review_url: "https://g.page/r/x/review" });
+  const say = (t) => handleMessage(env.db, { business: env.business, phone: "905551112233", name: "Ali", text: t, nowMs: NOW });
+  let out = say("Adresi alabilir miyim");
+  assert.equal(out.length, 1);
+  assert.equal(out[0].button, "🗺️ Yol tarifi al");
+  assert.equal(out[0].url, "https://share.google/abc");
+  assert.match(out[0].body, /Fatih Mah\. Kütahya/);
+  assert.ok(!out[0].body.includes("share.google"));
+  out = say("adres ve google yorum");
+  assert.equal(out.length, 2);
+  assert.deepEqual(out.map((o) => o.button), ["🗺️ Yol tarifi al", "⭐ Yorum yaz"]);
+  out = say("fiyat ve adres");
+  assert.equal(typeof out[0], "string");
+  assert.match(out[0], /Hizmetlerimiz/);
+  assert.equal(out[1].button, "🗺️ Yol tarifi al");
+});

@@ -130,14 +130,27 @@ function faq(ctx) {
   const hint = ctx.state === S.MENU || !ctx.state ? FAQ_HINT : "Kaldığımız yerden devam etmek için seçiminizi yazabilirsiniz.";
   if (ctx.state === S.MENU) ctx.save(S.MENU);
   else ctx.save(ctx.state, ctx.data); // akış bozulmasın, süre yenilensin
-  // Google yorum bağlantısı varsa uzun adres yerine "⭐ Yorum yaz" düğmesiyle gönderilir
+  // Harita ve Google yorum bağlantıları uzun adres yerine düğmeyle gönderilir
+  // ("🗺️ Yol tarifi al", "⭐ Yorum yaz"). WhatsApp bir mesajda tek düğmeye izin verir.
+  const mapsUrl = nlu.mapsUrlOf(ctx.business);
   const reviewUrl = nlu.reviewUrlOf(ctx.business);
-  const kinds = reviewUrl ? ctx.I.faq.filter((k) => k !== "review") : ctx.I.faq;
-  const parts = kinds.map((kind) => nlu.faqAnswer(kind, ctx.business, services)).filter(Boolean);
-  if (reviewUrl && kinds.length !== ctx.I.faq.length) {
-    const body = `${parts.length ? parts.join("\n\n") + "\n\n" : ""}${nlu.REVIEW_BODY}\n\n${hint}`;
-    return [ctaReply(body, nlu.REVIEW_BUTTON, reviewUrl)];
+  const ctas = [];
+  const texts = [];
+  for (const kind of ctx.I.faq) {
+    if (kind === "address" && mapsUrl) ctas.push({ body: nlu.addressBody(ctx.business), button: nlu.MAPS_BUTTON, url: mapsUrl });
+    else if (kind === "review" && reviewUrl) ctas.push({ body: nlu.REVIEW_BODY, button: nlu.REVIEW_BUTTON, url: reviewUrl });
+    else {
+      const a = nlu.faqAnswer(kind, ctx.business, services);
+      if (a) texts.push(a);
+    }
   }
+  if (ctas.length) {
+    const out = [];
+    if (texts.length) out.push(texts.join("\n\n"));
+    ctas.forEach((c, i) => out.push(ctaReply(i === ctas.length - 1 ? `${c.body}\n\n${hint}` : c.body, c.button, c.url)));
+    return out;
+  }
+  const parts = texts;
   return [`${parts.join("\n\n")}\n\n${hint}`];
 }
 
