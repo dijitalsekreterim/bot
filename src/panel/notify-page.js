@@ -60,8 +60,14 @@ async function handle(r, ctx, { db, path, method, body, url, t }) {
 
   if (method === "GET") {
     const s = notify.getSettings(db, bid);
+    // Hiç kaydedilmemişse kayıtta verilen cep telefonu hazır gelir (tekrar sorulmasın); kaydetmeden açılmaz
+    let phone = s.notify_phone;
+    if (!phone && s.updated_ms == null) {
+      const u = db.prepare("SELECT phone FROM panel_users WHERE business_id = ? AND phone IS NOT NULL ORDER BY id LIMIT 1").get(bid);
+      if (u && notify.normalizeOwnerPhone(u.phone).phone) phone = u.phone;
+    }
     const values = {
-      notify_phone: displayPhone(s.notify_phone),
+      notify_phone: displayPhone(phone),
       notify_new: !!s.notify_new,
       notify_cancel: !!s.notify_cancel,
       notify_manual: !!s.notify_manual,

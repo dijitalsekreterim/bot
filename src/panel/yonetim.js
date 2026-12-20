@@ -3,6 +3,8 @@
 const crypto = require("crypto");
 const yon = require("../yonetim");
 const flows = require("../flows");
+const kurulum = require("../kurulum");
+const notify = require("../notify");
 const auth = require("./auth");
 const pdb = require("./db");
 const views = require("./views");
@@ -29,14 +31,14 @@ const hhmmOf = (ms) => {
 };
 
 const FLASH = {
-  kayit: "Hesabınız oluşturuldu, 3 günlük deneme süreniz başladı. Hoş geldiniz!",
   davet: "Hesabınız oluşturuldu. Hoş geldiniz!",
 };
 
 // Askıdaki / süresi dolmuş işletmede izin verilen istekler (görüntüleme + hesap güvenliği)
-const READ_PAGES = new Set(["/panel", "/", "/panel/randevular", "/panel/hizmetler", "/panel/personel", "/panel/saatler", "/panel/ayarlar", "/panel/bilgiler", "/panel/bildirimler", "/panel/sifre", "/panel/abonelik"]);
-const WRITE_OK = new Set(["/panel/cikis", "/panel/sifre"]);
-const allowedWhenBlocked = (path, method) => (method === "GET" ? READ_PAGES.has(path) || /^\/panel\/randevular\/\d{1,12}$/.test(path) : WRITE_OK.has(path));
+const READ_PAGES = new Set(["/panel", "/", "/panel/randevular", "/panel/hizmetler", "/panel/personel", "/panel/saatler", "/panel/ayarlar", "/panel/bilgiler", "/panel/bildirimler", "/panel/sifre", "/panel/abonelik", "/panel/kurulum"]);
+const WRITE_OK = new Set(["/panel/cikis", "/panel/sifre", "/panel/kurulum/gizle"]);
+const READ_RE = /^\/panel\/(randevular\/\d{1,12}|kurulum\/(adres|saatler|hizmetler|dene|tamam))$/; // kurulum sihirbazı salt okunur açılır
+const allowedWhenBlocked = (path, method) => (method === "GET" ? READ_PAGES.has(path) || READ_RE.test(path) : WRITE_OK.has(path));
 
 // Ortak doğrulama: yönetici işletme formu
 function validateBusinessForm(db, body, { current = null, nowMs }) {
@@ -199,6 +201,7 @@ function createYonetim(db, kit) {
       }
       businessId = yon.createBusiness(db, { name: values.business_name, sector: values.sector, status: "deneme", trialEndsMs: t + yon.TRIAL_MS, nowMs: t });
       userId = yon.createOwner(db, { email: values.email, passwordHash: hash, businessId, name: values.owner_name, phone: ph.phone, kvkkMs: t, nowMs: t });
+      kurulum.markRequired(db, businessId); // yeni kayıt: kurulum sihirbazı açılır
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
@@ -207,7 +210,8 @@ function createYonetim(db, kit) {
     }
     log(`Yeni kayıt: işletme #${businessId} (${yon.SECTORS[values.sector].label}), deneme 3 gün`);
     startSession(r, userId, t);
-    return r.redirect("/panel/randevular?m=kayit");
+    // Hesap adımı baştan tamam (%20): sihirbaz ilk adımla açılır
+    return r.redirect("/panel/kurulum/adres?ok=hesap&d=0");
   }
 
   async function invite(r, { url, method, body, cookies, t }) {
@@ -285,6 +289,7 @@ function createYonetim(db, kit) {
 
   // ---- WhatsApp formu (Flow): WABA kimliği, kurulum ve yayınlama. Yalnızca yönetici; POST'larda CSRF router'da.
   const flowCfg = kit.flows || {};
+  const kurulumInfo = (b) => ({ ...kurulum.status(db, pdb.getBusiness(db, b.id)), waPhone: b.wa_phone || "" });
   const flowInfo = (b) => ({ wabaId: b.waba_id || "", flowId: b.flow_id || "", status: b.flow_status || "", ready: !!(flowCfg.publicPem && flowCfg.graphToken) });
 
   async function flowAction(r, ctx, { id, action, body, t }) {
@@ -358,16 +363,35 @@ function createYonetim(db, kit) {
         const flash = m === "olustu" ? "İşletme oluşturuldu." : m === "kaydedildi" ? "Değişiklikler kaydedildi." : null;
         const fm = url && url.searchParams.get("f");
         const fflash = fm === "waba" ? "WABA kimliği kaydedildi." : fm === "yayinlandi" ? "WhatsApp formu yayınlandı." : null;
-        return r.send(200, yv.businessEditPage(ctx, { id: current.id, values: formValuesOf(current), kurucuLeft: yon.kurucuLeft(db), users, flash: flash || fflash, flow: flowInfo(current) }));
+        const km = url && url.searchParams.get("k");
+        const kflash = km === "tamam" ? "Kurulum tamamlandı sayıldı." : km === "numara" ? "Bot numarası kaydedildi." : null;
+        const kerr = km === "hatali" ? "Bot numarası geçersiz. Örnek: 0532 123 45 67" : null;
+        return r.send(200, yv.businessEditPage(ctx, { id: current.id, values: formValuesOf(current), kurucuLeft: yon.kurucuLeft(db), users, flash: flash || fflash || kflash, error: kerr, flow: flowInfo(current), kurulum: kurulumInfo(current) }));
       }
       const v = validateBusinessForm(db, body, { current, nowMs: t });
-      if (v.error) return r.send(400, yv.businessEditPage(ctx, { id: current.id, values: v.values, error: v.error, kurucuLeft: yon.kurucuLeft(db), users, flow: flowInfo(current) }));
+      if (v.error) return r.send(400, yv.businessEditPage(ctx, { id: current.id, values: v.values, error: v.error, kurucuLeft: yon.kurucuLeft(db), users, flow: flowInfo(current), kurulum: kurulumInfo(current) }));
       yon.updateBusinessAdmin(db, current.id, v.business);
       log(`Yönetim: işletme #${current.id} güncellendi (durum ${v.business.status}, paket ${v.business.plan})`);
       return r.redirect(`/panel/yonetim/isletmeler/${current.id}?m=kaydedildi`);
     }
     if ((mm = /^\/panel\/yonetim\/isletmeler\/(\d{1,12})\/form\/(waba|kur|yayinla)$/.exec(path)) && method === "POST") {
       return flowAction(r, ctx, { id: Number(mm[1]), action: mm[2], body, t });
+    }
+    if ((mm = /^\/panel\/yonetim\/isletmeler\/(\d{1,12})\/kurulum$/.exec(path)) && method === "POST") {
+      const b = yon.getBusinessRow(db, Number(mm[1]));
+      if (!b) return notFound();
+      if (body.islem === "tamam") {
+        kurulum.stamp(db, b.id, "kurulum_bitti_ms", t);
+        log(`Yönetim: işletme #${b.id} kurulumu tamamlandı sayıldı`);
+        return r.redirect(`/panel/yonetim/isletmeler/${b.id}?k=tamam`);
+      }
+      // Botun WhatsApp numarası (sihirbazın "WhatsApp'ta dene" düğmesi için); boş: kaldır
+      const input = String(body.wa_phone || "").trim();
+      const ph = input ? notify.normalizeOwnerPhone(input) : { phone: null };
+      if (ph.error) return r.redirect(`/panel/yonetim/isletmeler/${b.id}?k=hatali`);
+      kurulum.setWaPhone(db, b.id, ph.phone);
+      log(`Yönetim: işletme #${b.id} bot numarası güncellendi`);
+      return r.redirect(`/panel/yonetim/isletmeler/${b.id}?k=numara`);
     }
     if ((mm = /^\/panel\/yonetim\/isletmeler\/(\d{1,12})\/davet$/.exec(path)) && method === "POST") {
       const b = yon.getBusinessRow(db, Number(mm[1]));

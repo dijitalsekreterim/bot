@@ -16,7 +16,10 @@ const flows = require("../flows");
 const { freeSlotsForDay, staffCandidatesAt } = require("../slots");
 const staffMod = require("../staff");
 const staffPage = require("./staff-page");
+const kurulum = require("../kurulum");
+const kurulumPage = require("./kurulum-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
+const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
 const DEFAULT_BASE_URL = "https://api.dijitalsekreterim.com.tr";
 const SESSION_MS = 30 * DAY_MS;
@@ -24,6 +27,8 @@ const HOUR_MS = 60 * 60 * 1000;
 const MAX_BODY = 64 * 1024;
 const SESSION_COOKIE = "ds_panel";
 const PRE_COOKIE = "ds_panel_pre"; // giriş formu için CSRF (oturum açılmadan önce)
+const KURULUM_HIDE_COOKIE = "ds_kurulum_gizle"; // kurulum hatırlatması bu tarayıcı oturumunda kapatıldı
+const SAFE_RETURN = /^\/panel(\/[a-z0-9-]+){0,4}$/;
 
 const SECURITY_HEADERS = {
   "Content-Security-Policy":
@@ -55,14 +60,6 @@ const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
-const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max + 1);
-function intIn(v, min, max) {
-  const s = String(v ?? "").trim();
-  if (!/^\d{1,6}$/.test(s)) return null;
-  const n = Number(s);
-  return n >= min && n <= max ? n : null;
-}
 function parseDate(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ""));
   if (!m) return null;
@@ -89,72 +86,6 @@ function normalizePhone(input) {
   // Ülke kodu 0 ile başlamaz (ör. eksik haneli "0532..." ya da "+0...")
   if (d.length < 10 || d.length > 15 || d.startsWith("0")) return { error: "Telefon numarası geçersiz. Örnek: 0532 123 45 67" };
   return { phone: d };
-}
-
-function validateService(body) {
-  const values = {
-    name: clean(body.name, 60),
-    duration_min: String(body.duration_min ?? "").trim(),
-    price_text: clean(body.price_text, 40),
-    sort: String(body.sort ?? "").trim() || "0",
-  };
-  if (!values.name) return { values, error: "Hizmet adı boş olamaz." };
-  if (values.name.length > 60) return { values, error: "Hizmet adı en fazla 60 karakter olabilir." };
-  const duration = intIn(values.duration_min, 5, 480);
-  if (duration == null) return { values, error: "Süre 5 ile 480 dakika arasında bir tam sayı olmalı." };
-  if (values.price_text.length > 40) return { values, error: "Fiyat en fazla 40 karakter olabilir." };
-  const sort = intIn(values.sort, 0, 999);
-  if (sort == null) return { values, error: "Sıra 0 ile 999 arasında bir tam sayı olmalı." };
-  return { values, service: { name: values.name, duration_min: duration, price_text: values.price_text || null, sort } };
-}
-
-// Gece yarısı kapanışı veride "24:00"; formdaki saat kutusu bunu tutamadığı için "00:00" gösterilir
-const closeToForm = (v) => (v === "24:00" ? "00:00" : v);
-const closeFromForm = (v) => (v === "00:00" ? "24:00" : v);
-
-function hoursToForm(hours) {
-  const form = {};
-  for (let d = 0; d < 7; d++) {
-    const r = (hours && hours[String(d)]) || [];
-    form[d] = { closed: r.length === 0, a1: r[0] ? r[0][0] : "", b1: r[0] ? closeToForm(r[0][1]) : "", a2: r[1] ? r[1][0] : "", b2: r[1] ? closeToForm(r[1][1]) : "" };
-  }
-  return form;
-}
-
-// Formdan {"0":[], "1":[["09:00","18:00"]], ...} üretir; hata varsa ilk hatayı döndürür
-function parseHoursForm(body) {
-  const form = {};
-  const hours = {};
-  let error = null;
-  for (let d = 0; d < 7; d++) {
-    const f = {
-      closed: body[`closed_${d}`] === "1",
-      a1: String(body[`a1_${d}`] || "").trim().slice(0, 5),
-      b1: String(body[`b1_${d}`] || "").trim().slice(0, 5),
-      a2: String(body[`a2_${d}`] || "").trim().slice(0, 5),
-      b2: String(body[`b2_${d}`] || "").trim().slice(0, 5),
-    };
-    form[d] = f;
-    if (error) continue;
-    const day = views.GUNLER[d];
-    if (f.closed) { hours[String(d)] = []; continue; }
-    if (!f.a1 || !f.b1) { error = `${day}: açılış ve kapanış saatini girin ya da "Kapalı" seçin.`; continue; }
-    if (!HHMM.test(f.a1) || !HHMM.test(f.b1)) { error = `${day}: saatler SS:DD biçiminde olmalı (ör. 09:00).`; continue; }
-    const b1 = closeFromForm(f.b1);
-    if (f.a1 >= b1) { error = `${day}: kapanış saati açılıştan sonra olmalı.`; continue; }
-    const ranges = [[f.a1, b1]];
-    if (f.a2 || f.b2) {
-      if (!f.a2 || !f.b2) { error = `${day}: ikinci aralığın iki saatini de girin ya da ikisini de boş bırakın.`; continue; }
-      if (!HHMM.test(f.a2) || !HHMM.test(f.b2)) { error = `${day}: saatler SS:DD biçiminde olmalı (ör. 13:00).`; continue; }
-      const b2 = closeFromForm(f.b2);
-      if (b1 === "24:00") { error = `${day}: birinci aralık gece yarısı bitiyorsa ikinci aralık olamaz.`; continue; }
-      if (f.a2 >= b2) { error = `${day}: ikinci aralığın bitişi başlangıçtan sonra olmalı.`; continue; }
-      if (f.a2 < b1) { error = `${day}: ikinci aralık birinci aralık bittikten sonra başlamalı.`; continue; }
-      ranges.push([f.a2, b2]);
-    }
-    hours[String(d)] = ranges;
-  }
-  return { form, hours: error ? null : hours, error };
 }
 
 function withinHours(business, startMs, endMs) {
@@ -220,6 +151,7 @@ function createPanel(db, opts = {}) {
   bizinfo.migrate(db);
   yon.migrate(db); // roller, işletme durumu/paketi, davet ve şifre bağlantıları
   flows.migrate(db); // WhatsApp formu (Flow) alanları
+  kurulum.migrate(db); // kurulum sihirbazı alanları
   const setupToken = pdb.issueSetupToken(db, now());
   if (setupToken) log(`Panel kurulum bağlantısı: ${base}/panel/kurulum?t=${setupToken}`);
 
@@ -272,7 +204,11 @@ function createPanel(db, opts = {}) {
     const t = now();
 
     // ---- Oturum gerektirmeyen sayfalar
-    if (path === "/panel/kurulum") return setup(req, r, { url, method, body, t });
+    // İlk yönetici kurulumu (?t= bağlantısı) ile işletme kurulum sihirbazı aynı adresi paylaşır:
+    // bağlantı varsa ya da henüz hiç kullanıcı yoksa eski kurulum, değilse oturumlu sihirbaz.
+    if (path === "/panel/kurulum" && (pdb.countUsers(db) === 0 || url.searchParams.has("t") || (method === "POST" && body.t !== undefined))) {
+      return setup(req, r, { url, method, body, t });
+    }
     if (path === "/panel/giris") return login(req, r, { url, method, body, cookies, t });
     if (await ext.publicRoute(req, r, { path, url, method, body, cookies, t })) return;
 
@@ -299,6 +235,20 @@ function createPanel(db, opts = {}) {
     }
     if (path === "/panel/abonelik" && method === "GET") return r.send(200, yv.subscriptionPage(ctx, { access }));
     if (!access.ok && !ext.allowedWhenBlocked(path, method)) return r.redirect("/panel/abonelik");
+    ctx.access = access;
+
+    // Kurulum sihirbazı ve diğer sayfalarda ince hatırlatma şeridi (yalnızca yeni kayıtlarda, bitene kadar)
+    if (path === "/panel/kurulum/gizle" && method === "POST") {
+      r.setCookies.push(auth.cookie(KURULUM_HIDE_COOKIE, "1", { secure }));
+      const back = String(body.geri || "");
+      return r.redirect(SAFE_RETURN.test(back) && !back.startsWith("/panel/kurulum") ? back : "/panel/randevular");
+    }
+    if (path === "/panel/kurulum" || path.startsWith("/panel/kurulum/")) {
+      return kurulumPage.handle(r, ctx, { db, path, method, body, url, t, log });
+    }
+    if (cookies[KURULUM_HIDE_COOKIE] !== "1" && kurulum.needsWizard(db, business)) {
+      ctx.banner = [ctx.banner, kurulumPage.banner(ctx, kurulum.status(db, business), SAFE_RETURN.test(path) ? path : "/panel/randevular")];
+    }
 
     if (path === "/panel" || path === "/") return r.redirect("/panel/randevular");
 
@@ -480,7 +430,9 @@ function createPanel(db, opts = {}) {
     ipLimiter.undo(ip, t);
     const sid = pdb.createSession(db, user.id, t, SESSION_MS);
     r.setCookies.push(sessionCookie(sid), clearCookie(PRE_COOKIE));
-    return r.redirect("/panel/randevular");
+    // Kurulumu bitmemiş yeni kayıt girişte sihirbaza gider
+    const biz = pdb.getBusiness(db, user.business_id);
+    return r.redirect(biz && kurulum.needsWizard(db, biz) ? "/panel/kurulum" : "/panel/randevular");
   }
 
   async function setup(req, r, { url, method, body, t }) {
