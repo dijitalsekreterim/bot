@@ -1,6 +1,6 @@
 // WhatsApp Cloud API: mesaj gönderme ve imza kontrolü
 const crypto = require("crypto");
-const { isInteractive, interactiveObject } = require("./interactive");
+const { isInteractive, interactiveObject, isFlow, flowObject } = require("./interactive");
 
 const GRAPH_VERSION = process.env.GRAPH_VERSION || "v25.0";
 
@@ -92,9 +92,21 @@ function interactivePayload(to, reply) {
   return { messaging_product: "whatsapp", ...target(to), type: "interactive", interactive: interactiveObject(reply) };
 }
 
-// text: düz metin, ctaReply ya da buttonsReply/listReply nesnesi.
+// WhatsApp Flows mesajı (src/interactive.js flowReply)
+function flowPayload(to, reply) {
+  return { messaging_product: "whatsapp", ...target(to), type: "interactive", interactive: flowObject(reply) };
+}
+
+// text: düz metin, ctaReply, buttonsReply/listReply ya da flowReply nesnesi.
+// Flow gönderilemezse yedeği (mevcut düğmeli/listeli akış) gönderilir.
 // Düğme/liste gönderilemezse (eski istemci, Meta hatası vb.) toString() ile düz metne düşer.
 async function sendText(token, phoneNumberId, to, text) {
+  if (isFlow(text)) {
+    const ok = await postMessage(token, phoneNumberId, flowPayload(to, text));
+    if (ok) return ok;
+    log("Flow mesajı gönderilemedi, düğmeli akışa geçiliyor");
+    return sendText(token, phoneNumberId, to, text.fallback != null ? text.fallback : String(text));
+  }
   if (isInteractive(text)) {
     const ok = await postMessage(token, phoneNumberId, interactivePayload(to, text));
     if (ok) return ok;
@@ -140,8 +152,11 @@ function extractMessages(payload) {
       for (const m of v.messages || []) {
         let text = null;
         let replyId = null;
+        let flowReply = false;
         if (m.type === "text") text = m.text && m.text.body;
-        else if (m.type === "interactive") {
+        else if (m.type === "interactive" && m.interactive && m.interactive.type === "nfm_reply") {
+          flowReply = true; // Flow formu tamamlandı: randevu uç noktada kaydedildi, onay mesajı oradan gitti
+        } else if (m.type === "interactive") {
           const i = m.interactive || {};
           const r = i.button_reply || i.list_reply || null;
           text = (r && r.title) || null;
@@ -156,11 +171,11 @@ function extractMessages(payload) {
         const sendTo = phone || userId; // cevap: telefon biliniyorsa telefona
         // Sadece alan adları (değerler değil): biçim değişirse kayıtlarda görebilmek için
         const debugShape = `mesaj[${Object.keys(m).join(",")}] kişiler[${contacts.map((c) => Object.keys(c).join("+")).join(";")}]`;
-        out.push({ id: m.id, phoneNumberId, from, phone, userId, sendTo, name: nameOf(from) || (only && only.profile && only.profile.name) || null, type: m.type, text, replyId, debugShape });
+        out.push({ id: m.id, phoneNumberId, from, phone, userId, sendTo, name: nameOf(from) || (only && only.profile && only.profile.name) || null, type: m.type, text, replyId, flowReply, debugShape });
       }
     }
   }
   return out;
 }
 
-module.exports = { log, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload, ctaPayload, ctaReply, isCta, interactivePayload };
+module.exports = { log, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload, ctaPayload, ctaReply, isCta, interactivePayload, flowPayload, postMessage, GRAPH_VERSION };

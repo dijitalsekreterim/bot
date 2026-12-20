@@ -1,3 +1,7 @@
 node_modules
 data
 *.db*
+
+# WhatsApp formu anahtarları (sunucuda /app/data altında üretilir)
+*.pem
+flows_token.key

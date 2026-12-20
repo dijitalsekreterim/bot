@@ -176,7 +176,40 @@ ${businessFields(values, { kurucuLeft, isNew: true })}
   return layout({ ...ctx, active: "yonetim" }, "İşletme ekle", body);
 }
 
-function businessEditPage(ctx, { id, values, error, kurucuLeft, users, flash }) {
+// WhatsApp formu (Flow) bölümü: WABA kimliği, kurulum ve yayınlama düğmeleri
+const FLOW_STATUS = { draft: "Taslak (test için gönderiliyor)", published: "Yayında" };
+function flowSection(ctx, id, flow) {
+  if (!flow) return "";
+  return html`<h2>WhatsApp formu</h2>
+<div class="card"><p class="muted">Müşteri sohbet yerine WhatsApp içinde açılan tek bir formdan randevu alır. Form yoksa ya da gönderilemezse düğmeli akış aynen çalışır.</p>
+<p>Durum: <b>${flow.flowId ? FLOW_STATUS[flow.status] || flow.status : "Kurulmadı"}</b>${flow.flowId ? html` · <span class="muted">Form kimliği ${flow.flowId}</span>` : ""}</p>
+${flow.ready ? "" : html`<div class="flash err">Sunucuda WhatsApp token'ı ya da form anahtarı yok; kurulum yapılamaz.</div>`}
+<form method="post" action="/panel/yonetim/isletmeler/${id}/form/waba">${csrfField(ctx.csrf)}
+<label for="waba_id">WhatsApp Business hesap kimliği (WABA ID)</label><input id="waba_id" type="text" name="waba_id" value="${flow.wabaId}" maxlength="30" inputmode="numeric" placeholder="Meta'da WhatsApp Manager → Hesap kimliği">
+<button class="btn ghost sm" type="submit">Kaydet</button></form>
+<form method="post" action="/panel/yonetim/isletmeler/${id}/form/kur">${csrfField(ctx.csrf)}
+<p class="muted">Şifreleme anahtarını numaraya yükler, formu oluşturur ya da günceller ve uç noktayı bağlar.</p>
+<button class="btn sm" type="submit">WhatsApp formunu kur</button></form>
+${flow.flowId && flow.status === "draft"
+  ? html`<form method="post" action="/panel/yonetim/isletmeler/${id}/form/yayinla">${csrfField(ctx.csrf)}
+<label class="check"><input type="checkbox" name="onay" value="1" required> Yayınlamanın geri alınamadığını biliyorum; yayınlanan form bir daha değiştirilemez (değişiklik için yeni form kurulur).</label>
+<button class="btn danger sm" type="submit">Yayınla</button></form>`
+  : ""}</div>`;
+}
+
+// Kurulum / yayınlama sonucu ve Meta'nın doğrulama hataları
+function flowResultPage(ctx, { title, ok, steps, validation, note, backHref }) {
+  const body = html`<h1>${title}</h1>
+<div class="card">${steps.map((st) => html`<p>${st.ok ? "✅" : "❌"} <b>${st.label}</b>${st.detail ? html`<br><span class="muted">${st.detail}</span>` : ""}</p>`)}
+${validation.length
+  ? html`<div class="flash err">Meta formu doğrulamadı. Hatalar (Meta'nın kendi metniyle):<ul>${validation.map((v) => html`<li>${v}</li>`)}</ul></div>`
+  : ""}
+${ok ? html`<div class="flash ok">İşlem tamamlandı.${note ? html` ${note}` : ""}</div>` : html`<p class="muted">İşlem tamamlanamadı. Hata giderildikten sonra tekrar deneyebilirsiniz.</p>`}
+<div class="actions"><a class="btn ghost" href="${backHref}">İşletmeye dön</a></div></div>`;
+  return layout({ ...ctx, active: "yonetim" }, title, body);
+}
+
+function businessEditPage(ctx, { id, values, error, kurucuLeft, users, flash, flow }) {
   const body = html`<h1>${values.name || "İşletme"}</h1>${flash ? html`<div class="flash ok">${flash}</div>` : ""}${errBox(error)}
 <form class="card" method="post" action="/panel/yonetim/isletmeler/${id}">${csrfField(ctx.csrf)}
 ${businessFields(values, { kurucuLeft, isNew: false })}
@@ -189,7 +222,8 @@ ${businessFields(values, { kurucuLeft, isNew: false })}
     )
   : html`<p class="muted">Bu işletmenin panel kullanıcısı yok.</p>`}
 <form method="post" action="/panel/yonetim/isletmeler/${id}/davet">${csrfField(ctx.csrf)}<button class="btn sm" type="submit">Sahip davet bağlantısı oluştur</button></form>
-<p class="muted">Davet bağlantısı 72 saat, şifre sıfırlama bağlantısı 2 saat geçerlidir; ikisi de tek kullanımlıktır.</p></div>`;
+<p class="muted">Davet bağlantısı 72 saat, şifre sıfırlama bağlantısı 2 saat geçerlidir; ikisi de tek kullanımlıktır.</p></div>
+${flowSection(ctx, id, flow)}`;
   return layout({ ...ctx, active: "yonetim" }, values.name || "İşletme", body);
 }
 
@@ -212,6 +246,7 @@ module.exports = {
   adminHome,
   businessNewPage,
   businessEditPage,
+  flowResultPage,
   linkPage,
   isoDate,
   fmtDateTime,
