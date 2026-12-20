@@ -8,6 +8,9 @@ const views = require("./views");
 const notifyPage = require("./notify-page");
 const bizinfo = require("../bizinfo");
 const notify = require("../notify");
+const yon = require("../yonetim");
+const yv = require("./yonetim-views");
+const { createYonetim, FLASH: YON_FLASH } = require("./yonetim");
 const { freeSlotsForDay } = require("../slots");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 
@@ -43,7 +46,9 @@ const FLASH = {
   sifre: "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.",
 };
 
+Object.assign(FLASH, YON_FLASH);
 const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok"]);
+const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -202,14 +207,21 @@ function createPanel(db, opts = {}) {
   pdb.migrate(db);
   notify.migrate(db);
   bizinfo.migrate(db);
+  yon.migrate(db); // roller, işletme durumu/paketi, davet ve şifre bağlantıları
   const setupToken = pdb.issueSetupToken(db, now());
   if (setupToken) log(`Panel kurulum bağlantısı: ${base}/panel/kurulum?t=${setupToken}`);
 
-  const emailLimiter = auth.createLimiter({ max: 5, windowMs: 15 * 60 * 1000 });
-  const ipLimiter = auth.createLimiter({ max: 5, windowMs: 15 * 60 * 1000 });
+  // Giriş sınırı: hatalı denemeler e-posta+IP çiftine göre sayılır (15 dakikada 5), böylece saldırgan
+  // kendi adresinden sahibini kilitleyemez. E-posta başına daha yüksek bir üst sınır (30) dağıtık
+  // denemeleri, IP başına sınır (20) çok sayıda e-postanın denenmesini durdurur.
+  const emailIpLimiter = auth.createLimiter({ max: 5, windowMs: 15 * 60 * 1000 });
+  const emailLimiter = auth.createLimiter({ max: 30, windowMs: 15 * 60 * 1000 });
+  const ipLimiter = auth.createLimiter({ max: 20, windowMs: 15 * 60 * 1000 });
+  const pwChangeLimiter = auth.createLimiter({ max: 5, windowMs: 15 * 60 * 1000 }); // şifre değiştirmede mevcut şifre
 
   const sessionCookie = (id) => auth.cookie(SESSION_COOKIE, id, { maxAgeSec: SESSION_MS / 1000, secure });
   const clearCookie = (name) => auth.cookie(name, "", { maxAgeSec: 0, secure });
+  const ext = createYonetim(db, { base, secure, preCookie: PRE_COOKIE, sessionMs: SESSION_MS, sessionCookie, loadSession: (c, t, r) => loadSession(c, t, r), normalizePhone, log });
 
   async function handle(req, res) {
     const setCookies = [];
@@ -248,6 +260,7 @@ function createPanel(db, opts = {}) {
     // ---- Oturum gerektirmeyen sayfalar
     if (path === "/panel/kurulum") return setup(req, r, { url, method, body, t });
     if (path === "/panel/giris") return login(req, r, { url, method, body, cookies, t });
+    if (await ext.publicRoute(req, r, { path, url, method, body, cookies, t })) return;
 
     // ---- Oturum kontrolü
     const session = loadSession(cookies, t, r);
@@ -258,9 +271,20 @@ function createPanel(db, opts = {}) {
     const business = pdb.getBusiness(db, session.business_id);
     if (!business) return r.send(500, views.messagePage("Hata", "Bu hesaba bağlı işletme bulunamadı."));
     const m = url.searchParams.get("m");
-    const ctx = { business, csrf: session.csrf, flash: m && FLASH[m] ? { type: FLASH_WARN.has(m) ? "err" : "ok", text: FLASH[m] } : null };
+    const ctx = { business, csrf: session.csrf, flash: m && Object.hasOwn(FLASH, m) ? { type: FLASH_WARN.has(m) ? "err" : "ok", text: FLASH[m] } : null };
     const bid = business.id;
     let mm;
+    // Roller ve deneme/askı durumu
+    const role = yon.getRole(db, session.user_id);
+    const access = yon.businessAccess(business, t);
+    ctx.banner = yv.banner(access);
+    ctx.extraTabs = [["abonelik", "/panel/abonelik", "Abonelik"], ...(role === "admin" ? [["yonetim", "/panel/yonetim", "Yönetim"]] : [])];
+    if (path === "/panel/yonetim" || path.startsWith("/panel/yonetim/")) {
+      if (role !== "admin") return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/randevular", label: "Panele dön" }));
+      return ext.adminRoute(r, ctx, { path, url, method, body, t });
+    }
+    if (path === "/panel/abonelik" && method === "GET") return r.send(200, yv.subscriptionPage(ctx, { access }));
+    if (!access.ok && !ext.allowedWhenBlocked(path, method)) return r.redirect("/panel/abonelik");
 
     if (path === "/panel" || path === "/") return r.redirect("/panel/randevular");
 
@@ -362,7 +386,10 @@ function createPanel(db, opts = {}) {
       const user = pdb.getUser(db, session.user_id);
       const current = String(body.current || "");
       const pw = String(body.password || "");
+      if (pwChangeLimiter.blocked(user.id, t)) return r.send(429, views.passwordPage(ctx, { error: "Çok fazla hatalı deneme. Lütfen 15 dakika sonra tekrar deneyin." }));
+      pwChangeLimiter.fail(user.id, t); // await'ten önce sayılır; doğruysa geri alınır
       if (current.length > auth.MAX_PASSWORD || !(await auth.verifyPassword(current, user.password_hash))) return fail("Mevcut şifre hatalı.");
+      pwChangeLimiter.undo(user.id, t);
       if (pw.length < auth.MIN_PASSWORD || pw.length > auth.MAX_PASSWORD) return fail("Yeni şifre 10–200 karakter olmalı.");
       if (pw !== String(body.password2 || "")) return fail("Yeni şifreler birbirini tutmuyor.");
       pdb.setPassword(db, user.id, await auth.hashPassword(pw));
@@ -400,7 +427,8 @@ function createPanel(db, opts = {}) {
         pre = crypto.randomBytes(24).toString("hex");
         r.setCookies.push(auth.cookie(PRE_COOKIE, pre, { maxAgeSec: 24 * 3600, secure }));
       }
-      const notice = url.searchParams.get("m") === "cikis" ? "Çıkış yaptınız." : null;
+      const lm = url.searchParams.get("m");
+      const notice = lm && Object.hasOwn(LOGIN_NOTICE, lm) ? LOGIN_NOTICE[lm] : null;
       return r.send(200, views.loginPage({ csrf: pre, notice }));
     }
     if (!pre || !auth.safeEqual(body.csrf, pre)) {
@@ -410,17 +438,20 @@ function createPanel(db, opts = {}) {
     const password = String(body.password || "");
     const ip = auth.clientIp(req);
     const page = (status, error) => r.send(status, views.loginPage({ csrf: pre, email, error }));
-    if (emailLimiter.blocked(email, t) || ipLimiter.blocked(ip, t)) {
+    const pairKey = `${email}|${ip}`;
+    if (emailIpLimiter.blocked(pairKey, t) || emailLimiter.blocked(email, t) || ipLimiter.blocked(ip, t)) {
       log(`Panel girişi sınırlandı (çok fazla başarısız deneme), IP ${ip}`);
       return page(429, "Çok fazla başarısız deneme. Lütfen 15 dakika sonra tekrar deneyin.");
     }
     // Deneme, şifre kontrolünden (await) ÖNCE sayılır; yoksa aynı anda gönderilen çok sayıda
     // istek sınırı aşar. Başarılı girişte bu deneme geri alınır.
+    emailIpLimiter.fail(pairKey, t);
     emailLimiter.fail(email, t);
     ipLimiter.fail(ip, t);
     const user = email ? pdb.getUserByEmail(db, email) : null;
     const ok = password.length <= auth.MAX_PASSWORD && (await auth.verifyPassword(password, user && user.password_hash)) && !!user;
     if (!ok) return page(401, "E-posta ya da şifre hatalı.");
+    emailIpLimiter.reset(pairKey);
     emailLimiter.reset(email);
     ipLimiter.undo(ip, t);
     const sid = pdb.createSession(db, user.id, t, SESSION_MS);
@@ -458,6 +489,7 @@ function createPanel(db, opts = {}) {
         return r.send(410, views.messagePage("Bağlantı kullanıldı", "Bu kurulum bağlantısı az önce kullanıldı.", { href: "/panel/giris", label: "Giriş yap" }));
       }
       userId = pdb.createUser(db, { email: values.email, passwordHash: hash, businessId, nowMs: t });
+      yon.setRole(db, userId, "admin"); // kurulum bağlantısıyla açılan ilk kullanıcı platform yöneticisi (ve seçtiği işletmenin sahibi)
       pdb.clearSetupTokens(db);
       db.exec("COMMIT");
     } catch (e) {

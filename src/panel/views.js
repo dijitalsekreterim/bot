@@ -117,8 +117,8 @@ function layout(ctx, title, body) {
     html`<header class="top"><a class="brand" href="/panel/randevular">dijital<span>sekreterim</span></a>
 <span class="biz">${ctx.business.name}</span>
 <form method="post" action="/panel/cikis">${csrfField(ctx.csrf)}<button class="linkbtn" type="submit">Çıkış</button></form></header>
-<nav class="tabs">${TABS.map(([k, href, label]) => html`<a href="${href}"${raw(k === ctx.active ? ' class="on"' : "")}>${label}</a>`)}</nav>
-<main>${flashBox(ctx.flash)}${body}</main>`
+<nav class="tabs">${[...TABS, ...(ctx.extraTabs || [])].map(([k, href, label]) => html`<a href="${href}"${raw(k === ctx.active ? ' class="on"' : "")}>${label}</a>`)}</nav>
+<main>${ctx.banner || ""}${flashBox(ctx.flash)}${body}</main>`
   );
 }
 
@@ -138,7 +138,8 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}${notice ? html`<div 
 <form method="post" action="/panel/giris">${csrfField(csrf)}
 <label for="email">E-posta</label><input id="email" type="email" name="email" value="${email}" maxlength="120" autocomplete="username" required>
 <label for="password">Şifre</label><input id="password" type="password" name="password" maxlength="200" autocomplete="current-password" required>
-<button class="btn block" type="submit">Giriş yap</button></form></div>`
+<button class="btn block" type="submit">Giriş yap</button></form>
+<p class="muted"><a href="/panel/sifremi-unuttum">Şifremi unuttum</a> · Hesabınız yok mu? <a href="/panel/kayit">3 gün ücretsiz deneyin</a></p></div>`
   );
 }
 
@@ -314,6 +315,7 @@ module.exports = {
   html,
   raw,
   layout,
+  authLayout,
   csrfField,
   GUNLER,
   DAY_ORDER,
