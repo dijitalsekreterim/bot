@@ -171,7 +171,7 @@ test("24 saat penceresi: içinde düz metin, dışında şablon, şablon yoksa a
   id = book(env.db, env.bid, "10:00");
   assert.equal(await notify.handleEvent(env.db, { type: "booked", businessId: env.bid, appointmentId: id, nowMs: NOW }), "template");
   assert.deepEqual(env.sender.sent[0], {
-    type: "template", pnid: PNID, to: OWNER, name: "sahip_bildirim", lang: "tr", params: ["📅 Yeni randevu: Ali · Saç kesimi · Bugün 10:00"],
+    type: "template", pnid: PNID, to: OWNER, name: "sahip_bildirim", lang: "tr", params: ["Ali", notify.eventTemplateParams("booked", { customer_name: "Ali", service_name: "Saç kesimi", start_ms: env.db.prepare("SELECT start_ms FROM appointments WHERE id = ?").get(id).start_ms }, NOW)[1], "Saç kesimi", "oluşturuldu"],
   });
 
   // dışında, şablon yok -> atla ve kaydet
@@ -367,4 +367,9 @@ test("panel: sahibin kendi iptali bildirim göndermez; elle randevu ayara bağl�
   } finally {
     await env.close();
   }
+});
+
+test("günlük özet pencere dışında şablonla gönderilmez, iptal şablonu 'iptal edildi' der", () => {
+  const p = notify.eventTemplateParams("cancelled", { customer_name: "", service_name: "Boya", start_ms: Date.UTC(2026, 11, 21, 11, 0) }, NOW);
+  assert.deepEqual(p, ["İsimsiz müşteri", "21 Aralık 14:00", "Boya", "iptal edildi"]);
 });

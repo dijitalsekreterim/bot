@@ -17,7 +17,7 @@ Gizli bilgiler koda yazılmaz:
 
 Bot her dakika randevuları kontrol eder; randevudan 24 saat ve 2 saat önce müşteriye hatırlatma gönderir. WhatsApp kuralı gereği müşteri son 24 saatte yazdıysa düz mesaj, yazmadıysa onaylı şablon kullanılır. Son anda alınan randevulara gereksiz hatırlatma gitmez, iptal edilenlere hiç gitmez.
 
-- `OWNER_NOTIFY_TEMPLATE` (isteğe bağlı): İşletme sahibi bildirimleri için Meta'da onaylanmış şablonun adı (Türkçe, gövdede 1 değişken: {{1}} bildirim metni). Girilmezse sahip son 24 saatte işletme numarasına yazmadıysa bildirim atlanır.
+- `OWNER_NOTIFY_TEMPLATE` (isteğe bağlı): İşletme sahibi bildirimleri için Meta'da onaylanmış şablonun adı (ör. `isletme_bildirimi`, Türkçe, 4 değişken: {{1}} müşteri, {{2}} tarih-saat, {{3}} hizmet, {{4}} "oluşturuldu"/"iptal edildi"; günlük özet şablonla gönderilmez). Girilmezse sahip son 24 saatte işletme numarasına yazmadıysa bildirim atlanır.
 - `BACKUP_DIR` (isteğe bağlı): Gece yedeklerinin klasörü. Varsayılan veritabanının yanındaki `backups` (`/app/data/backups`).
 
 ## Sahip bildirimleri

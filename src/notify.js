@@ -4,7 +4,8 @@
 // yapılır: cevap akışını bekletmez, hata olursa sadece kayda yazılır (numara maskelenir).
 //
 // WhatsApp kuralı: sahip son 24 saatte işletme numarasına yazdıysa düz metin gider.
-// Daha eskiyse OWNER_NOTIFY_TEMPLATE (onaylı şablon, gövde {{1}} = bildirim metni) varsa o
+// Daha eskiyse OWNER_NOTIFY_TEMPLATE (onaylı şablon "isletme_bildirimi": {{1}} müşteri, {{2}} tarih-saat,
+// {{3}} hizmet, {{4}} "oluşturuldu"/"iptal edildi") varsa o
 // kullanılır; yoksa bildirim atlanır ve kayda yazılır.
 const reminders = require("./reminders");
 const { DAY_MS, localParts, startOfLocalDay, fmtTime, fmtDate } = require("./time");
@@ -135,6 +136,14 @@ function summaryText(list, dayMs) {
 }
 
 // Şablon parametresi satır sonu ve art arda 4+ boşluk içeremez
+// Randevu olayı için şablon parametreleri: [müşteri, tarih-saat, hizmet, durum]
+function eventTemplateParams(type, a, nowMs) {
+  const p = localParts(a.start_ms);
+  const when = `${p.day} ${AYLAR[p.month - 1]} ${fmtTime(a.start_ms)}`;
+  const state = type === "cancelled" ? "iptal edildi" : "oluşturuldu";
+  return [a.customer_name || "İsimsiz müşteri", when, a.service_name, state].map(templateParam);
+}
+
 function templateParam(text) {
   const flat = String(text).replace(/\s*\n+\s*/g, " · ").replace(/\s{2,}/g, " ").replace(/^ · /, "").trim();
   return flat.length > TEMPLATE_PARAM_MAX ? flat.slice(0, TEMPLATE_PARAM_MAX - 1) + "…" : flat;
@@ -198,7 +207,8 @@ const templateName = () => (config.template !== undefined ? config.template : pr
 
 // Sahibe tek mesaj: pencere içindeyse düz metin, değilse şablon, o da yoksa atla.
 // Döner: "sent" | "template" | "skipped" | "failed" | "no_phone" | "no_sender"
-async function deliver(db, business, phone, text, nowMs, sender = config.sender) {
+// tplParams yoksa (günlük özet gibi) pencere dışında şablon gönderilmez, atlanır.
+async function deliver(db, business, phone, text, nowMs, sender = config.sender, tplParams = null) {
   if (!phone) return "no_phone";
   if (!sender) return "no_sender";
   const last = ownerLastInbound(db, business.id, phone);
@@ -207,8 +217,8 @@ async function deliver(db, business, phone, text, nowMs, sender = config.sender)
   let result;
   if (inWindow) {
     result = (await sender.text(business.phone_number_id, phone, text)) ? "sent" : "failed";
-  } else if (tpl) {
-    result = (await sender.template(business.phone_number_id, phone, tpl, config.lang || "tr", [templateParam(text)])) ? "template" : "failed";
+  } else if (tpl && tplParams) {
+    result = (await sender.template(business.phone_number_id, phone, tpl, config.lang || "tr", tplParams)) ? "template" : "failed";
   } else {
     result = "skipped";
   }
@@ -216,7 +226,7 @@ async function deliver(db, business, phone, text, nowMs, sender = config.sender)
 }
 
 function resultNote(result) {
-  if (result === "skipped") return " (sahip son 24 saatte yazmamış, OWNER_NOTIFY_TEMPLATE yok)";
+  if (result === "skipped") return " (sahip son 24 saatte yazmamış; şablon yok ya da bu mesaj şablonla gönderilemiyor)";
   return "";
 }
 
@@ -233,7 +243,7 @@ async function handleEvent(db, ev) {
   const business = getBusinessRow(db, businessId);
   const appt = loadAppointment(db, businessId, appointmentId);
   if (!business || !business.active || !appt) return "ignored";
-  const result = await deliver(db, business, s.notify_phone, eventText(type, appt, nowMs, source), nowMs);
+  const result = await deliver(db, business, s.notify_phone, eventText(type, appt, nowMs, source), nowMs, config.sender, eventTemplateParams(type, appt, nowMs));
   config.log(`Sahip bildirimi (${type}, #${appointmentId}) ${maskPhone(s.notify_phone)} -> ${result}${resultNote(result)}`);
   return result;
 }
@@ -267,7 +277,8 @@ async function sendTest(db, businessId, nowMs = config.now()) {
   const text = `🔔 Test bildirimi: ${business.name} bildirimleri bu numaraya gelecek. ${fmtTime(nowMs)}`;
   let result;
   try {
-    result = await deliver(db, business, s.notify_phone, text, nowMs);
+    const sample = ["Test Müşteri", `${localParts(nowMs).day} ${AYLAR[localParts(nowMs).month - 1]} ${fmtTime(nowMs)}`, "Test bildirimi", "oluşturuldu"];
+    result = await deliver(db, business, s.notify_phone, text, nowMs, config.sender, sample);
   } catch (e) {
     config.log("Test bildirimi gönderilemedi:", e && e.message);
     result = "failed";
@@ -349,6 +360,7 @@ module.exports = {
   eventText,
   summaryText,
   templateParam,
+  eventTemplateParams,
   whenText,
   ownerLastInbound,
   WINDOW_MS,
