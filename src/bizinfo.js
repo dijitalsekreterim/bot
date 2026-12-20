@@ -1,8 +1,8 @@
 // İşletme bilgileri (adres, harita bağlantısı, telefon, hakkında): bot SSS cevapları için.
 // migrate(db) yalnızca eksik sütunları ekler (PRAGMA table_info ile korumalı).
 // Panel sayfası: /panel/bilgiler
-const COLUMNS = ["address", "maps_url", "phone_display", "about"];
-const LIMITS = { address: 200, maps_url: 500, phone_display: 30, about: 300 };
+const COLUMNS = ["address", "maps_url", "phone_display", "about", "review_url"];
+const LIMITS = { address: 200, maps_url: 500, phone_display: 30, about: 300, review_url: 500 };
 
 function migrate(db) {
   const have = new Set(db.prepare("PRAGMA table_info(businesses)").all().map((c) => c.name));
@@ -16,6 +16,23 @@ function getInfo(db, businessId) {
   return out;
 }
 
+function isHttpsUrl(v) {
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && !!u.hostname && !/\s/.test(v) && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
+// Google İşletme Profili'nin verdiği yorum bağlantıları: g.page/r/..., search.google.com/local/writereview,
+// maps.app.goo.gl, goo.gl, google.com/maps... Başka sitelere yönlendirme kabul edilmez.
+function isGoogleReviewUrl(v) {
+  if (!isHttpsUrl(v)) return false;
+  const h = new URL(v).hostname.toLowerCase();
+  return h === "g.page" || h === "goo.gl" || h === "maps.app.goo.gl" || h === "g.co" || /(^|\.)google\.(com|com\.tr)$/.test(h);
+}
+
 // Form doğrulama. Dönüş: { values, error } ya da { values, info }
 function validate(body = {}) {
   const values = {};
@@ -25,17 +42,15 @@ function validate(body = {}) {
   for (const c of COLUMNS) {
     if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(values[c])) return { values, error: "Geçersiz karakter var." };
     if ([...values[c]].length > LIMITS[c]) {
-      const label = { address: "Adres", maps_url: "Harita bağlantısı", phone_display: "Telefon", about: "Hakkında" }[c];
+      const label = { address: "Adres", maps_url: "Harita bağlantısı", phone_display: "Telefon", about: "Hakkında", review_url: "Google yorum bağlantısı" }[c];
       return { values, error: `${label} en fazla ${LIMITS[c]} karakter olabilir.` };
     }
   }
-  if (values.maps_url) {
-    let ok = false;
-    try {
-      const u = new URL(values.maps_url);
-      ok = u.protocol === "https:" && !!u.hostname && !/\s/.test(values.maps_url) && !u.username && !u.password;
-    } catch {}
-    if (!ok) return { values, error: "Harita bağlantısı https:// ile başlayan geçerli bir adres olmalı." };
+  if (values.maps_url && !isHttpsUrl(values.maps_url)) {
+    return { values, error: "Harita bağlantısı https:// ile başlayan geçerli bir adres olmalı." };
+  }
+  if (values.review_url && !isGoogleReviewUrl(values.review_url)) {
+    return { values, error: "Google yorum bağlantısı https:// ile başlamalı ve Google'a ait olmalı (ör. https://g.page/r/... ya da https://search.google.com/local/writereview?placeid=...)." };
   }
   if (values.phone_display && !/^[0-9+()\-\s]{7,30}$/.test(values.phone_display)) {
     return { values, error: "Telefon yalnızca rakam, boşluk, +, -, ( ) içerebilir." };
@@ -63,6 +78,9 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}
 <input id="maps_url" type="url" name="maps_url" value="${values.maps_url || ""}" maxlength="${LIMITS.maps_url}" placeholder="https://maps.app.goo.gl/...">
 <label for="phone_display">Telefon</label>
 <input id="phone_display" type="tel" name="phone_display" value="${values.phone_display || ""}" maxlength="${LIMITS.phone_display}" placeholder="0274 123 45 67">
+<label for="review_url">Google yorum bağlantısı</label>
+<input id="review_url" type="url" name="review_url" value="${values.review_url || ""}" maxlength="${LIMITS.review_url}" placeholder="https://g.page/r/...">
+<p class="muted">Girerseniz randevudan birkaç saat sonra müşteriye Google'da yorum yazması için nazik bir mesaj gönderilir. Bağlantıyı Google İşletme Profili'nizde "Yorum iste" / "Yorum formunu paylaş" bölümünden alabilirsiniz.</p>
 <label for="about">Hakkında (en fazla ${LIMITS.about} karakter)</label>
 <textarea id="about" name="about" maxlength="${LIMITS.about}" rows="4">${values.about || ""}</textarea>
 <button class="btn block" type="submit">Kaydet</button></form>`;
@@ -82,4 +100,4 @@ function handle(r, ctx, { db, method, body, url }) {
   return r.redirect("/panel/bilgiler?m=kaydedildi");
 }
 
-module.exports = { migrate, getInfo, validate, saveInfo, handle, page, COLUMNS, LIMITS };
+module.exports = { migrate, getInfo, validate, saveInfo, handle, page, isGoogleReviewUrl, COLUMNS, LIMITS };

@@ -28,6 +28,7 @@ const db = db_.openDb();
 reminders.migrate(db);
 notify.migrate(db);
 require("./src/bizinfo").migrate(db);
+require("./src/review").migrate(db); // Google yorum istekleri
 yonetim.migrate(db); // işletme durumu/paketi/deneme süresi (panel rolleri createPanel içinde)
 if (DEMO_PHONE_NUMBER_ID) db_.seedDemoBusiness(db, DEMO_PHONE_NUMBER_ID);
 // İşletme sahibine WhatsApp bildirimleri (yeni randevu, iptal, günlük özet)
@@ -149,10 +150,7 @@ async function reminderTick() {
   if (reminderBusy || !WHATSAPP_TOKEN) return;
   reminderBusy = true;
   try {
-    await reminders.runReminders(
-      db,
-      Date.now(),
-      {
+    const reminderSender = {
         // askıdaki / süresi biten işletmenin müşterilerine hatırlatma gitmez
         text: (pnid, to, body) =>
           yonetim.ownerNotifyAllowed(db, pnid, Date.now()) ? sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : Promise.resolve(false),
@@ -160,9 +158,14 @@ async function reminderTick() {
           yonetim.ownerNotifyAllowed(db, pnid, Date.now())
             ? sendIfConnected(pnid, () => sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params))
             : Promise.resolve(false),
-      },
+    };
+    await reminders.runReminders(
+      db,
+      Date.now(),
+      reminderSender,
       { log }
     );
+    await require("./src/review").runReviewRequests(db, Date.now(), reminderSender, { log });
   } catch (e) {
     log("Hatırlatma hatası:", e.stack || e.message);
   } finally {
