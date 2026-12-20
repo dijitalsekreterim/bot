@@ -1,0 +1,219 @@
+// Yönetim, kayıt, davet, şifre sıfırlama ve abonelik sayfaları (sunucuda üretilen HTML).
+// Tüm değişkenler `html` etiketiyle kaçışlanır.
+const { html, raw, layout, authLayout, csrfField } = require("./views");
+const { fmtTime, fmtDate, localParts, DAY_MS } = require("../time");
+const yon = require("../yonetim");
+
+const KVKK_URL = "https://dijitalsekreterim.com.tr/kvkk.html";
+const TERMS_URL = "https://dijitalsekreterim.com.tr/kullanim-kosullari.html";
+
+const EXTRA_CSS = raw(`<style>
+table.adm{width:100%;border-collapse:collapse;background:#fff;font-size:14px}
+table.adm th,table.adm td{border-bottom:1px solid #EEF2F4;padding:8px 6px;text-align:left;vertical-align:top}
+table.adm th{color:#52606D;font-weight:600;font-size:13px}
+.scroll{overflow-x:auto;border:1px solid #DCE7EA;border-radius:12px;margin-bottom:12px}
+.linkbox{word-break:break-all;background:#F4F8F9;border:1px dashed #0E7490;border-radius:10px;padding:12px;font-family:ui-monospace,monospace;font-size:14px;user-select:all}
+.hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
+.plans{display:flex;gap:10px;flex-wrap:wrap}.plans .card{flex:1;min-width:180px}
+</style>`);
+
+const pad = (n) => String(n).padStart(2, "0");
+const fmtDateTime = (ms) => (ms == null ? "—" : `${fmtDate(ms)} ${fmtTime(ms)}`);
+const isoDate = (ms) => {
+  const p = localParts(ms);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+};
+const tl = (n) => n.toLocaleString("tr-TR");
+const errBox = (error) => (error ? html`<div class="flash err">${error}</div>` : "");
+const sel = (a, b) => raw(String(a) === String(b) ? " selected" : "");
+
+function options(map, current) {
+  return Object.entries(map).map(([k, label]) => html`<option value="${k}"${sel(current, k)}>${label}</option>`);
+}
+
+// ---- Panel üst uyarısı (deneme / askı)
+function banner(access) {
+  if (!access) return "";
+  if (!access.ok) {
+    const why =
+      access.reason === "deneme_bitti" ? "Deneme süreniz sona erdi." : access.reason === "askida" ? "Hesabınız askıya alındı." : "Hesabınız iptal edildi.";
+    return html`<div class="flash err"><b>${why}</b> Panel şu an sadece görüntüleme modunda ve bot yeni randevu almıyor. <a href="/panel/abonelik">Devam etmek için tıklayın</a></div>`;
+  }
+  if (access.trialMsLeft != null) {
+    const days = Math.ceil(access.trialMsLeft / DAY_MS);
+    const text = access.trialMsLeft < DAY_MS ? "Deneme süreniz bugün bitiyor." : `Deneme sürenizin bitmesine ${days} gün kaldı.`;
+    return html`<div class="flash ok">${text} <a href="/panel/abonelik">Paketleri gör</a></div>`;
+  }
+  return "";
+}
+
+function statusBadge(b, nowMs) {
+  const a = yon.businessAccess(b, nowMs);
+  if (a.reason === "deneme_bitti") return html`<span class="badge no">Deneme bitti</span>`;
+  const cls = b.status === "aktif" ? "ok" : b.status === "deneme" ? "pas" : "no";
+  return html`<span class="badge ${cls}">${yon.STATUSES[b.status] || b.status}</span>`;
+}
+
+// ---- Abonelik / devam sayfası
+function subscriptionPage(ctx, { access }) {
+  const b = ctx.business;
+  const body = html`${EXTRA_CSS}<h1>Abonelik</h1>
+<div class="card"><p><b>Durum:</b> ${yon.STATUSES[b.status] || b.status}${access.reason === "deneme_bitti" ? " (süresi doldu)" : ""}<br>
+<b>Paket:</b> ${yon.PLANS[b.plan] || b.plan} · ${yon.PERIODS[b.billing_period] || b.billing_period}${b.kurucu ? html` · <span class="badge ok">Kurucu müşteri %${yon.KURUCU_DISCOUNT} indirim</span>` : ""}
+${b.trial_ends_ms != null && b.status === "deneme" ? html`<br><b>Deneme bitişi:</b> ${fmtDateTime(b.trial_ends_ms)}` : ""}</p>
+${access.ok ? "" : html`<p>Paneliniz şu an sadece görüntüleme modunda. Randevularınızı görebilirsiniz ancak değişiklik yapılamaz; bot da müşterilerinize işletmeyi aramalarını söyler.</p>`}
+<p><b>Ödeme sistemi yakında.</b> Devam etmek ya da paket değiştirmek için bizimle iletişime geçin: <a href="tel:+905309302972">${yon.SUPPORT_PHONE}</a></p></div>
+<h2>Paketler</h2>
+<div class="plans">${Object.entries(yon.PLANS).map(
+    ([k, label]) => html`<div class="card"><b>${label}</b><div style="font-size:22px;font-weight:800;color:#0E7490">${tl(yon.PLAN_PRICES[k])} TL<span class="muted">/ay + KDV</span></div></div>`
+  )}</div>
+<p class="muted">Yıllık ödemede 2 ay bedava. İlk ${yon.KURUCU_LIMIT} müşteriye ömür boyu %${yon.KURUCU_DISCOUNT} kurucu müşteri indirimi.</p>`;
+  return layout({ ...ctx, active: "abonelik" }, "Abonelik", body);
+}
+
+// ---- Kayıt
+function signupPage({ csrf, values = {}, error }) {
+  return authLayout(
+    "Ücretsiz deneyin",
+    html`${EXTRA_CSS}<div class="card"><h1>3 gün ücretsiz deneyin</h1>
+<p class="muted">Kart bilgisi gerekmez. Hesabınızı açın, panelden hizmet ve saatlerinizi düzenleyin.</p>
+${errBox(error)}
+<form method="post" action="/panel/kayit">${csrfField(csrf)}
+<label for="business_name">İşletme adı</label><input id="business_name" type="text" name="business_name" value="${values.business_name || ""}" maxlength="80" required>
+<label for="sector">Sektör</label><select id="sector" name="sector" required>
+<option value="">Seçin</option>${Object.entries(yon.SECTORS).map(([k, s]) => html`<option value="${k}"${sel(values.sector, k)}>${s.label}</option>`)}</select>
+<label for="owner_name">Adınız soyadınız</label><input id="owner_name" type="text" name="owner_name" value="${values.owner_name || ""}" maxlength="80" autocomplete="name" required>
+<label for="email">E-posta</label><input id="email" type="email" name="email" value="${values.email || ""}" maxlength="120" autocomplete="username" required>
+<label for="phone">Cep telefonu</label><input id="phone" type="tel" name="phone" value="${values.phone || ""}" maxlength="20" placeholder="05xx xxx xx xx" inputmode="tel" autocomplete="tel" required>
+<label for="password">Şifre (en az 10 karakter)</label><input id="password" type="password" name="password" minlength="10" maxlength="200" autocomplete="new-password" required>
+<div class="hp" aria-hidden="true"><label for="website">Web sitesi</label><input id="website" type="text" name="website" tabindex="-1" autocomplete="off"></div>
+<label class="check"><input type="checkbox" name="kvkk" value="1"${raw(values.kvkk ? " checked" : "")} required> <span><a href="${KVKK_URL}" target="_blank" rel="noopener">KVKK Aydınlatma Metni</a>'ni okudum, <a href="${TERMS_URL}" target="_blank" rel="noopener">Kullanım Koşulları</a>'nı kabul ediyorum.</span></label>
+<button class="btn block accent" type="submit">Hesabımı oluştur</button></form>
+<p class="muted">Zaten hesabınız var mı? <a href="/panel/giris">Giriş yapın</a></p></div>`
+  );
+}
+
+// ---- Davet ile hesap açma
+function invitePage({ csrf, token, businessName, values = {}, error }) {
+  return authLayout(
+    "Hesap oluştur",
+    html`<div class="card"><h1>Hesabınızı oluşturun</h1>
+<p class="muted"><b>${businessName}</b> paneline erişim için davet edildiniz. Bu bağlantı yalnızca bir kez kullanılabilir.</p>
+${errBox(error)}
+<form method="post" action="/panel/davet">${csrfField(csrf)}<input type="hidden" name="t" value="${token}">
+<label for="owner_name">Adınız soyadınız</label><input id="owner_name" type="text" name="owner_name" value="${values.owner_name || ""}" maxlength="80" autocomplete="name" required>
+<label for="email">E-posta</label><input id="email" type="email" name="email" value="${values.email || ""}" maxlength="120" autocomplete="username" required>
+<label for="password">Şifre (en az 10 karakter)</label><input id="password" type="password" name="password" minlength="10" maxlength="200" autocomplete="new-password" required>
+<label for="password2">Şifre (tekrar)</label><input id="password2" type="password" name="password2" minlength="10" maxlength="200" autocomplete="new-password" required>
+<button class="btn block" type="submit">Hesabı oluştur</button></form></div>`
+  );
+}
+
+// ---- Şifre sıfırlama
+function resetPage({ csrf, token, email, error }) {
+  return authLayout(
+    "Yeni şifre",
+    html`<div class="card"><h1>Yeni şifre belirleyin</h1>
+<p class="muted">${email} hesabı için. Şifre değişince tüm cihazlardaki oturumlar kapanır.</p>
+${errBox(error)}
+<form method="post" action="/panel/sifre-sifirla">${csrfField(csrf)}<input type="hidden" name="t" value="${token}">
+<label for="password">Yeni şifre (en az 10 karakter)</label><input id="password" type="password" name="password" minlength="10" maxlength="200" autocomplete="new-password" required>
+<label for="password2">Yeni şifre (tekrar)</label><input id="password2" type="password" name="password2" minlength="10" maxlength="200" autocomplete="new-password" required>
+<button class="btn block" type="submit">Şifreyi kaydet</button></form></div>`
+  );
+}
+
+function forgotPage() {
+  return authLayout(
+    "Şifremi unuttum",
+    html`<div class="card"><h1>Şifremi unuttum</h1>
+<p>Şifre sıfırlama bağlantısı için bizimle iletişime geçin: <a href="tel:+905309302972">${yon.SUPPORT_PHONE}</a> (telefon ya da WhatsApp). Hesabınızın e-posta adresini belirtmeniz yeterli.</p>
+<p class="muted">Size tek kullanımlık, 2 saat geçerli bir bağlantı göndereceğiz.</p>
+<p><a href="/panel/giris">Girişe dön</a></p></div>`
+  );
+}
+
+// ---- Yönetim
+function adminHome(ctx, { businesses, kurucuLeft, nowMs }) {
+  const body = html`${EXTRA_CSS}<h1>Yönetim</h1>
+<div class="stats"><div class="stat"><b>${businesses.length}</b><span>İşletme</span></div>
+<div class="stat"><b>${kurucuLeft}</b><span>Kalan kurucu kontenjanı (${yon.KURUCU_LIMIT})</span></div></div>
+<div class="actions" style="margin:0 0 12px"><a class="btn accent" href="/panel/yonetim/isletmeler/yeni">+ İşletme ekle</a></div>
+${businesses.length
+  ? html`<div class="scroll"><table class="adm"><thead><tr><th>İşletme</th><th>Durum</th><th>Paket</th><th>Deneme bitişi</th><th>Kayıt</th><th>WhatsApp</th><th>30 gün randevu</th></tr></thead><tbody>
+${businesses.map(
+  (b) => html`<tr><td><a href="/panel/yonetim/isletmeler/${b.id}">${b.name}</a><div class="muted">${b.emails || "Kullanıcı yok"}</div></td>
+<td>${statusBadge(b, nowMs)}</td>
+<td>${yon.PLANS[b.plan] || b.plan}<div class="muted">${yon.PERIODS[b.billing_period] || b.billing_period}${b.kurucu ? " · Kurucu" : ""}</div></td>
+<td>${b.trial_ends_ms != null ? fmtDateTime(b.trial_ends_ms) : "—"}</td>
+<td>${b.created_ms != null ? fmtDate(b.created_ms) : "—"}</td>
+<td>${yon.isMetaNumberId(b.phone_number_id) ? html`<span class="badge ok">Bağlı</span>` : html`<span class="badge pas">Hayır</span>`}</td>
+<td>${b.appt30}</td></tr>`
+)}</tbody></table></div>`
+  : html`<div class="card empty">Henüz işletme yok.</div>`}`;
+  return layout({ ...ctx, active: "yonetim" }, "Yönetim", body);
+}
+
+function businessFields(values, { kurucuLeft, isNew }) {
+  return html`<label for="name">İşletme adı</label><input id="name" type="text" name="name" value="${values.name || ""}" maxlength="80" required>
+${isNew ? html`<label for="sector">Sektör (başlangıç saatleri ve hizmetleri için)</label><select id="sector" name="sector">${Object.entries(yon.SECTORS).map(([k, s]) => html`<option value="${k}"${sel(values.sector, k)}>${s.label}</option>`)}</select>` : ""}
+<div class="row"><div><label for="status">Durum</label><select id="status" name="status">${options(yon.STATUSES, values.status)}</select></div>
+<div><label for="plan">Paket</label><select id="plan" name="plan">${options(yon.PLANS, values.plan)}</select></div></div>
+<label for="billing_period">Ödeme dönemi</label><select id="billing_period" name="billing_period">${options(yon.PERIODS, values.billing_period)}</select>
+<label class="check"><input type="checkbox" name="kurucu" value="1"${raw(values.kurucu ? " checked" : "")}> Kurucu müşteri (%${yon.KURUCU_DISCOUNT} ömür boyu indirim) · kalan kontenjan: ${kurucuLeft}</label>
+<div class="row"><div><label for="trial_date">Deneme bitiş tarihi</label><input id="trial_date" type="date" name="trial_date" value="${values.trial_date || ""}"></div>
+<div><label for="trial_time">Saat</label><input id="trial_time" type="time" name="trial_time" value="${values.trial_time || ""}"></div></div>
+<p class="muted">Boş bırakılırsa deneme bitişi yok. Saat boşsa 23:59 kabul edilir.</p>
+<label for="phone_number_id">WhatsApp numara kimliği (Meta "Phone number ID")</label><input id="phone_number_id" type="text" name="phone_number_id" value="${values.phone_number_id || ""}" maxlength="30" inputmode="numeric" placeholder="Boşsa bağlı değil">`;
+}
+
+function businessNewPage(ctx, { values = {}, error, kurucuLeft }) {
+  const body = html`<h1>İşletme ekle</h1>${errBox(error)}
+<form class="card" method="post" action="/panel/yonetim/isletmeler/yeni">${csrfField(ctx.csrf)}
+${businessFields(values, { kurucuLeft, isNew: true })}
+<div class="actions"><button class="btn" type="submit">Oluştur</button><a class="btn ghost" href="/panel/yonetim">Vazgeç</a></div></form>`;
+  return layout({ ...ctx, active: "yonetim" }, "İşletme ekle", body);
+}
+
+function businessEditPage(ctx, { id, values, error, kurucuLeft, users, flash }) {
+  const body = html`<h1>${values.name || "İşletme"}</h1>${flash ? html`<div class="flash ok">${flash}</div>` : ""}${errBox(error)}
+<form class="card" method="post" action="/panel/yonetim/isletmeler/${id}">${csrfField(ctx.csrf)}
+${businessFields(values, { kurucuLeft, isNew: false })}
+<div class="actions"><button class="btn" type="submit">Kaydet</button><a class="btn ghost" href="/panel/yonetim">Listeye dön</a></div></form>
+<h2>Kullanıcılar</h2>
+<div class="card">${users.length
+  ? users.map(
+      (u) => html`<div class="svc day"><div><b>${u.email}</b> ${u.role === "admin" ? html`<span class="badge ok">Yönetici</span>` : ""}<div class="muted">${u.name || ""}${u.phone ? html` · +${u.phone}` : ""}</div></div>
+<form method="post" action="/panel/yonetim/kullanicilar/${u.id}/sifre">${csrfField(ctx.csrf)}<button class="btn ghost sm" type="submit">Şifre sıfırlama bağlantısı</button></form></div>`
+    )
+  : html`<p class="muted">Bu işletmenin panel kullanıcısı yok.</p>`}
+<form method="post" action="/panel/yonetim/isletmeler/${id}/davet">${csrfField(ctx.csrf)}<button class="btn sm" type="submit">Sahip davet bağlantısı oluştur</button></form>
+<p class="muted">Davet bağlantısı 72 saat, şifre sıfırlama bağlantısı 2 saat geçerlidir; ikisi de tek kullanımlıktır.</p></div>`;
+  return layout({ ...ctx, active: "yonetim" }, values.name || "İşletme", body);
+}
+
+function linkPage(ctx, { title, link, expiresMs, note, backHref }) {
+  const body = html`${EXTRA_CSS}<h1>${title}</h1>
+<div class="card"><p>Bu bağlantıyı kopyalayıp kişiye WhatsApp ya da e-postayla gönderin. Sayfadan çıkınca tekrar gösterilmez.</p>
+<div class="linkbox">${link}</div>
+<p class="muted">Son geçerlilik: ${fmtDateTime(expiresMs)} · Tek kullanımlık.${note ? html` ${note}` : ""}</p>
+<div class="actions"><a class="btn ghost" href="${backHref}">Geri dön</a></div></div>`;
+  return layout({ ...ctx, active: "yonetim" }, title, body);
+}
+
+module.exports = {
+  banner,
+  subscriptionPage,
+  signupPage,
+  invitePage,
+  resetPage,
+  forgotPage,
+  adminHome,
+  businessNewPage,
+  businessEditPage,
+  linkPage,
+  isoDate,
+  fmtDateTime,
+  KVKK_URL,
+  TERMS_URL,
+};

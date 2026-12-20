@@ -151,7 +151,7 @@ test("yeniden başlatınca yeni kurulum bağlantısı, eskisi geçersiz; kullan�
   assert.equal(logs.length, 0);
 });
 
-test("giriş: doğru/yanlış şifre ve e-posta başına deneme sınırı", async () => {
+test("giriş: doğru/yanlış şifre; e-posta+IP başına deneme sınırı sahibini kilitlemez", async () => {
   const env = await start();
   try {
     await setupOwner(env);
@@ -166,12 +166,30 @@ test("giriş: doğru/yanlış şifre ve e-posta başına deneme sınırı", asyn
     assert.match(ok.jar.ds_panel, /^[0-9a-f]{64}$/);
     assert.equal((await ok.get("/panel/randevular")).status, 200);
 
-    // (başarılı giriş sayacı sıfırlar) aynı e-postaya farklı IP'lerden 5 hatalı deneme -> doğru şifre de reddedilir
-    for (let i = 0; i < 5; i++) assert.equal((await env.client(`10.1.0.${i}`).login("sahip@ornek.com", "yanlis-sifre-000")).status, 401);
-    const blocked = await env.client("10.2.0.1").login("sahip@ornek.com");
-    assert.equal(blocked.status, 429);
-    assert.match(blocked.text, /Çok fazla başarısız deneme/);
-    env.clock.t += 16 * 60 * 1000; // 15 dk sonra açılır
+    // Saldırgan kendi IP'sinden 5 hatalı deneme yapar -> sadece o IP + e-posta çifti kilitlenir
+    for (let i = 0; i < 4; i++) assert.equal((await env.client("6.6.6.6").login("sahip@ornek.com", "yanlis-sifre-000")).status, 401);
+    const blocked = await env.client("6.6.6.6").login("sahip@ornek.com");
+    assert.equal(blocked.status, 303); // 4 hatadan sonra doğru şifre hâlâ geçer (ve çifti sıfırlar)
+    for (let i = 0; i < 5; i++) assert.equal((await env.client("6.6.6.6").login("sahip@ornek.com", "yanlis-sifre-000")).status, 401);
+    const locked = await env.client("6.6.6.6").login("sahip@ornek.com");
+    assert.equal(locked.status, 429);
+    assert.match(locked.text, /Çok fazla başarısız deneme/);
+    // sahip kendi IP'sinden girebilir
+    assert.equal((await env.client("10.2.0.1").login("sahip@ornek.com")).status, 303);
+    env.clock.t += 16 * 60 * 1000; // 15 dk sonra saldırganın çifti de açılır
+    assert.equal((await env.client("6.6.6.6").login("sahip@ornek.com")).status, 303);
+  } finally {
+    await env.close();
+  }
+});
+
+test("giriş: e-posta başına üst sınır (30) dağıtık denemeleri durdurur", async () => {
+  const env = await start();
+  try {
+    await setupOwner(env);
+    for (let i = 0; i < 30; i++) assert.equal((await env.client(`10.1.${i}.1`).login("sahip@ornek.com", "yanlis-sifre-000")).status, 401);
+    assert.equal((await env.client("10.2.0.1").login("sahip@ornek.com")).status, 429);
+    env.clock.t += 16 * 60 * 1000;
     assert.equal((await env.client("10.2.0.1").login("sahip@ornek.com")).status, 303);
   } finally {
     await env.close();
@@ -183,12 +201,12 @@ test("giriş: IP başına deneme sınırı (X-Forwarded-For'un vekilin eklediği
   try {
     await setupOwner(env);
     // İlk adres saldırganın uydurduğu değer; her denemede değiştirse de sınır son adrese (gerçek IP) göre işler
-    for (let i = 0; i < 5; i++) assert.equal((await env.client(`1.2.3.${i}, 7.7.7.7`).login(`baska${i}@ornek.com`, "yanlis-sifre-000")).status, 401);
+    for (let i = 0; i < 20; i++) assert.equal((await env.client(`1.2.3.${i}, 7.7.7.7`).login(`baska${i}@ornek.com`, "yanlis-sifre-000")).status, 401);
     assert.equal((await env.client("9.9.9.9, 7.7.7.7").login("sahip@ornek.com")).status, 429);
     assert.equal((await env.client("7.7.7.7").login("sahip@ornek.com")).status, 429);
     assert.equal((await env.client("8.8.8.8").login("sahip@ornek.com")).status, 303);
     // başarılı giriş IP sayacını artırmaz
-    for (let i = 0; i < 6; i++) assert.equal((await env.client("6.6.6.6").login("sahip@ornek.com")).status, 303);
+    for (let i = 0; i < 25; i++) assert.equal((await env.client("6.6.6.6").login("sahip@ornek.com")).status, 303);
   } finally {
     await env.close();
   }
@@ -200,7 +218,7 @@ test("giriş: aynı anda gönderilen denemeler sınırı aşamaz", async () => {
     await setupOwner(env);
     const clients = [];
     for (let i = 0; i < 12; i++) {
-      const c = env.client(`10.9.0.${i}`);
+      const c = env.client("10.9.0.1");
       clients.push({ c, csrf: await c.csrf("/panel/giris") });
     }
     const results = await Promise.all(

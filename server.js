@@ -14,6 +14,7 @@ const { log, validSignature, sendText, sendTemplate, extractMessages } = require
 const reminders = require("./src/reminders");
 const notify = require("./src/notify");
 const backup = require("./src/backup");
+const yonetim = require("./src/yonetim");
 const { createPanel, isPanelPath, requestUrl } = require("./src/panel/router");
 
 const PORT = process.env.PORT || 3000;
@@ -27,19 +28,24 @@ const db = db_.openDb();
 reminders.migrate(db);
 notify.migrate(db);
 require("./src/bizinfo").migrate(db);
+yonetim.migrate(db); // işletme durumu/paketi/deneme süresi (panel rolleri createPanel içinde)
 if (DEMO_PHONE_NUMBER_ID) db_.seedDemoBusiness(db, DEMO_PHONE_NUMBER_ID);
 // İşletme sahibine WhatsApp bildirimleri (yeni randevu, iptal, günlük özet)
 notify.configure({
   log,
   sender: WHATSAPP_TOKEN
     ? {
-        text: (pnid, to, body) => sendText(WHATSAPP_TOKEN, pnid, to, body),
-        template: (pnid, to, name, lang, params) => sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params),
+        // askıdaki / süresi biten / numarası bağlanmamış işletmenin sahibine bildirim gitmez
+        text: (pnid, to, body) => (yonetim.ownerNotifyAllowed(db, pnid, Date.now()) ? sendText(WHATSAPP_TOKEN, pnid, to, body) : Promise.resolve(false)),
+        template: (pnid, to, name, lang, params) =>
+          yonetim.ownerNotifyAllowed(db, pnid, Date.now()) ? sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params) : Promise.resolve(false),
       }
     : null,
 });
 // İşletme sahibi paneli (/panel). Kullanıcı yoksa kayıtlara tek kullanımlık kurulum bağlantısı yazılır.
-const panel = createPanel(db, { log, sendText: WHATSAPP_TOKEN ? (pnid, to, body) => sendText(WHATSAPP_TOKEN, pnid, to, body) : null });
+// Meta numarası bağlanmamış işletmelere ("bekliyor:..." yer tutucusu) mesaj gönderilmeye çalışılmaz
+const sendIfConnected = (pnid, fn) => (yonetim.isMetaNumberId(pnid) ? fn() : Promise.resolve(false));
+const panel = createPanel(db, { log, sendText: WHATSAPP_TOKEN ? (pnid, to, body) => sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : null });
 
 function send(res, status, body) {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
@@ -50,7 +56,7 @@ async function processWebhook(payload) {
   for (const m of extractMessages(payload)) {
     const now = Date.now();
     if (!db_.markMessageProcessed(db, m.id, now)) continue; // tekrar gelen mesaj
-    const business = m.phoneNumberId && db_.getBusinessByPhoneNumberId(db, m.phoneNumberId);
+    const business = yonetim.isMetaNumberId(m.phoneNumberId) && db_.getBusinessByPhoneNumberId(db, m.phoneNumberId); // "bekliyor:..." yer tutucuları asla eşleşmez
     if (!m.from) {
       log("Gönderen bulunamadı, mesaj atlandı. Alanlar:", m.debugShape || "");
       continue;
@@ -62,9 +68,8 @@ async function processWebhook(payload) {
     db_.upsertCustomer(db, business.id, { key: m.from, phone: m.phone, name: m.name }, now);
     reminders.touchInbound(db, business.id, m.from, now);
     log(`[${business.name}] Gelen:`, m.from, "->", m.text || `[${m.type}]`, m.debugShape);
-    const replies = m.text
-      ? handleMessage(db, { business, phone: m.from, name: m.name, text: m.text, nowMs: now })
-      : ['Şimdilik sadece yazılı mesajları anlayabiliyorum. Başlamak için "menü" yazın.'];
+    // Deneme süresi biten / askıdaki işletmede kibar bir "işletmeyi arayın" cevabı gider
+    const replies = yonetim.inboundReplies(db, business, m, now);
     for (const r of replies) await sendText(WHATSAPP_TOKEN, m.phoneNumberId, m.sendTo || m.from, r);
   }
 }
@@ -148,8 +153,13 @@ async function reminderTick() {
       db,
       Date.now(),
       {
-        text: (pnid, to, body) => sendText(WHATSAPP_TOKEN, pnid, to, body),
-        template: (pnid, to, name, lang, params) => sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params),
+        // askıdaki / süresi biten işletmenin müşterilerine hatırlatma gitmez
+        text: (pnid, to, body) =>
+          yonetim.ownerNotifyAllowed(db, pnid, Date.now()) ? sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : Promise.resolve(false),
+        template: (pnid, to, name, lang, params) =>
+          yonetim.ownerNotifyAllowed(db, pnid, Date.now())
+            ? sendIfConnected(pnid, () => sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params))
+            : Promise.resolve(false),
       },
       { log }
     );
