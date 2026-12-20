@@ -132,10 +132,11 @@ test("gerçek mesajlar: randevu almak istiyorum → saç kesimi → 25 → 15 �
   assert.match(env.say("Randevu almak istiyorum"), /Hangi hizmet/);
   assert.match(env.say("Saç kesimi"), /Saç kesimi için hangi gün/);
   assert.match(env.say("25"), /25 Aralık Cuma için boş saatler/); // gün listesinde 25 yok: tarih olarak anlaşılır
-  assert.match(env.say("15"), /Randevu özeti/); // saat listesi gösterildi: 15 = listedeki 15. seçenek
+  assert.match(env.say("15"), /Randevu özeti[\s\S]*15:00/); // 8-23 arası tek sayı boş bir saate denk geliyorsa saat olarak okunur
   assert.match(env.say("Emin misin"), /Evet 🙂.*boş/);
   assert.match(env.say("Evet"), /Randevunuz oluşturuldu/);
   assert.equal(upcoming(env).length, 1);
+  assert.equal(fmtTime(upcoming(env)[0].start_ms), "15:00");
 });
 
 test("gerçek mesajlar: Boyq yazım hatası", () => {

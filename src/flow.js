@@ -371,6 +371,12 @@ function onTime(ctx) {
   const service = db_.getService(ctx.db, ctx.business.id, serviceId);
   if (!service) return startBooking(ctx);
   const { n } = ctx;
+  // "15" gibi 8-23 arası tek sayı o saatte boş bir yere denk geliyorsa saat olarak okunur
+  // (müşteriler çoğunlukla saati yazar); sonuç zaten onay özetinde gösterilir.
+  if (n && n >= 8 && n <= 23) {
+    const hourSlot = slots.find((ms) => fmtTime(ms) === `${String(n).padStart(2, "0")}:00`);
+    if (hourSlot) return confirmSummary(ctx, service, dayStart, hourSlot);
+  }
   // Liste gösterildi: tek sayı liste seçimi
   if (n && slots[n - 1]) return confirmSummary(ctx, service, dayStart, slots[n - 1]);
 
