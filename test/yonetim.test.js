@@ -357,7 +357,7 @@ test("kayıt: işletme + sahip + sektöre göre hizmetler + 3 gün deneme; bot y
 
     const r = await signup(c);
     assert.equal(r.status, 303);
-    assert.equal(r.location, "/panel/randevular?m=kayit");
+    assert.equal(r.location, "/panel/kurulum/adres?ok=hesap&d=0"); // yeni kayıt kurulum sihirbazıyla başlar
     const u = pdb.getUserByEmail(env.db, "ayse@ornek.com");
     assert.deepEqual([u.role, u.name, u.phone, u.kvkk_ms], ["owner", "Ayşe Yılmaz", "905321234567", NOW]);
     assert.ok(!u.password_hash.includes(PASSWORD));
@@ -366,11 +366,14 @@ test("kayıt: işletme + sahip + sektöre göre hizmetler + 3 gün deneme; bot y
     assert.match(b.phone_number_id, /^bekliyor:[0-9a-f]{16}$/);
     assert.deepEqual(JSON.parse(b.hours_json)["1"], [["09:00", "12:30"], ["13:30", "18:00"]]);
     assert.deepEqual(db_.getServices(env.db, b.id).map((s) => [s.name, s.duration_min]), [["Muayene", 30], ["Diş taşı temizliği", 45], ["Dolgu", 60]]);
-    const home = await c.get("/panel/randevular?m=kayit");
+    const wz = await c.get(r.location);
+    assert.equal(wz.status, 200);
+    assert.match(wz.text, /3 günlük denemeniz başladı/);
+    const home = await c.get("/panel/randevular");
     assert.equal(home.status, 200);
     assert.match(home.text, /Gülüş Diş/);
     assert.match(home.text, /Deneme sürenizin bitmesine 3 gün kaldı/);
-    assert.match(home.text, /3 günlük deneme süreniz başladı/);
+    assert.match(home.text, /Kurulum %20 tamamlandı/);
     assert.equal((await c.get("/panel/kayit")).location, "/panel/randevular"); // girişliyken
     assert.equal((await c.get("/panel/yonetim")).status, 404);
 

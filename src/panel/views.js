@@ -100,8 +100,9 @@ const TABS = [
   ["ayarlar", "/panel/ayarlar", "Ayarlar"],
 ];
 
-function doc(title, body) {
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} · Dijital Sekreterim</title><style>${CSS}</style></head><body>${render(body)}</body></html>`;
+// head: yalnızca kendi ürettiğimiz ek <style> (ör. kurulum sihirbazının görünüm geçişleri)
+function doc(title, body, head = "") {
+  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} · Dijital Sekreterim</title><style>${CSS}</style>${render(head)}</head><body>${render(body)}</body></html>`;
 }
 
 function flashBox(flash) {
@@ -337,6 +338,7 @@ module.exports = {
   esc,
   html,
   raw,
+  doc,
   layout,
   authLayout,
   csrfField,

@@ -76,7 +76,7 @@ function signupPage({ csrf, values = {}, error }) {
   return authLayout(
     "Ücretsiz deneyin",
     html`${EXTRA_CSS}<div class="card"><h1>3 gün ücretsiz deneyin</h1>
-<p class="muted">Kart bilgisi gerekmez. Hesabınızı açın, panelden hizmet ve saatlerinizi düzenleyin.</p>
+<p class="muted">Kart bilgisi gerekmez. Hesabınızı açın, 3 dakikada botunuz hazır olsun.</p>
 ${errBox(error)}
 <form method="post" action="/panel/kayit">${csrfField(csrf)}
 <label for="business_name">İşletme adı</label><input id="business_name" type="text" name="business_name" value="${values.business_name || ""}" maxlength="80" required>
@@ -209,7 +209,7 @@ ${ok ? html`<div class="flash ok">İşlem tamamlandı.${note ? html` ${note}` : 
   return layout({ ...ctx, active: "yonetim" }, title, body);
 }
 
-function businessEditPage(ctx, { id, values, error, kurucuLeft, users, flash, flow }) {
+function businessEditPage(ctx, { id, values, error, kurucuLeft, users, flash, flow, kurulum }) {
   const body = html`<h1>${values.name || "İşletme"}</h1>${flash ? html`<div class="flash ok">${flash}</div>` : ""}${errBox(error)}
 <form class="card" method="post" action="/panel/yonetim/isletmeler/${id}">${csrfField(ctx.csrf)}
 ${businessFields(values, { kurucuLeft, isNew: false })}
@@ -223,8 +223,20 @@ ${businessFields(values, { kurucuLeft, isNew: false })}
   : html`<p class="muted">Bu işletmenin panel kullanıcısı yok.</p>`}
 <form method="post" action="/panel/yonetim/isletmeler/${id}/davet">${csrfField(ctx.csrf)}<button class="btn sm" type="submit">Sahip davet bağlantısı oluştur</button></form>
 <p class="muted">Davet bağlantısı 72 saat, şifre sıfırlama bağlantısı 2 saat geçerlidir; ikisi de tek kullanımlıktır.</p></div>
-${flowSection(ctx, id, flow)}`;
+${flowSection(ctx, id, flow)}
+${kurulum ? kurulumSection(ctx, id, kurulum) : ""}`;
   return layout({ ...ctx, active: "yonetim" }, values.name || "İşletme", body);
+}
+
+// Kurulum sihirbazı: ilerleme, botun WhatsApp numarası (wa.me düğmesi için) ve "tamamlandı say"
+function kurulumSection(ctx, id, k) {
+  return html`<h2>Kurulum sihirbazı</h2>
+<div class="card"><p>${k.complete ? "Kurulum tamamlandı." : `Kurulum %${k.percent} tamamlandı.`}${k.required ? "" : html` <span class="muted">(Sihirbazdan önce açılmış işletme; zorunlu yönlendirme yok.)</span>`}</p>
+<form method="post" action="/panel/yonetim/isletmeler/${id}/kurulum">${csrfField(ctx.csrf)}
+<label for="wa_phone">Botun WhatsApp numarası</label><input id="wa_phone" type="tel" name="wa_phone" value="${k.waPhone}" maxlength="20" inputmode="tel" placeholder="0532 123 45 67">
+<p class="muted">Sihirbazın son adımındaki "WhatsApp'ta dene" düğmesi ve QR kod bu numaraya açılır. Numara kimliği bağlı değilse kullanılmaz.</p>
+<button class="btn sm" type="submit" name="islem" value="numara">Numarayı kaydet</button></form>
+${k.complete ? "" : html`<form method="post" action="/panel/yonetim/isletmeler/${id}/kurulum" style="margin-top:10px">${csrfField(ctx.csrf)}<button class="btn ghost sm" type="submit" name="islem" value="tamam">Kurulumu tamamlandı say</button></form>`}</div>`;
 }
 
 function linkPage(ctx, { title, link, expiresMs, note, backHref }) {
