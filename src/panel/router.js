@@ -11,7 +11,9 @@ const notify = require("../notify");
 const yon = require("../yonetim");
 const yv = require("./yonetim-views");
 const { createYonetim, FLASH: YON_FLASH } = require("./yonetim");
-const { freeSlotsForDay } = require("../slots");
+const { freeSlotsForDay, staffCandidatesAt } = require("../slots");
+const staffMod = require("../staff");
+const staffPage = require("./staff-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 
 const DEFAULT_BASE_URL = "https://api.dijitalsekreterim.com.tr";
@@ -46,7 +48,7 @@ const FLASH = {
   sifre: "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.",
 };
 
-Object.assign(FLASH, YON_FLASH);
+Object.assign(FLASH, YON_FLASH, staffPage.FLASH);
 const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
@@ -323,6 +325,10 @@ function createPanel(db, opts = {}) {
     if (path === "/panel/bilgiler") return bizinfo.handle(r, ctx, { db, method, body, url });
     if (path === "/panel/bildirimler" || path === "/panel/bildirimler/test") return notifyPage.handle(r, ctx, { db, path, method, body, url, t });
 
+    if (path === "/panel/personel" || path.startsWith("/panel/personel/")) {
+      return staffPage.handle(r, ctx, { db, path, method, body, t, helpers: { parseHoursForm, hoursToForm, views } });
+    }
+
     if (path === "/panel/hizmetler" && method === "GET") {
       return r.send(200, views.servicesPage(ctx, { services: pdb.listServices(db, bid) }));
     }
@@ -509,11 +515,15 @@ function createPanel(db, opts = {}) {
     const weekEnd = weekStart + 7 * DAY_MS;
     const g = url.searchParams.get("g");
     const filter = ["bugun", "hafta", "tumu", "gecmis"].includes(g) ? g : "tumu";
+    // Personel filtresi: yalnızca bu işletmenin personeli kabul edilir
+    const staff = staffMod.listStaff(db, bid);
+    const pid = intIn(url.searchParams.get("p"), 1, 1e12);
+    const staffId = pid && staff.some((s) => s.id === pid) ? pid : null;
     let list;
-    if (filter === "bugun") list = pdb.listAppointments(db, bid, today, today + DAY_MS);
-    else if (filter === "hafta") list = pdb.listAppointments(db, bid, today, weekEnd);
-    else if (filter === "gecmis") list = pdb.listAppointments(db, bid, today - 30 * DAY_MS, t, true);
-    else list = pdb.listAppointments(db, bid, today, today + 31 * DAY_MS);
+    if (filter === "bugun") list = pdb.listAppointments(db, bid, today, today + DAY_MS, false, staffId);
+    else if (filter === "hafta") list = pdb.listAppointments(db, bid, today, weekEnd, false, staffId);
+    else if (filter === "gecmis") list = pdb.listAppointments(db, bid, today - 30 * DAY_MS, t, true, staffId);
+    else list = pdb.listAppointments(db, bid, today, today + 31 * DAY_MS, false, staffId);
 
     const groups = [];
     for (const a of list) {
@@ -528,17 +538,18 @@ function createPanel(db, opts = {}) {
       grp.items.push(a);
     }
     const counts = {
-      today: pdb.countConfirmed(db, bid, today, today + DAY_MS),
-      week: pdb.countConfirmed(db, bid, weekStart, weekEnd),
+      today: pdb.countConfirmed(db, bid, today, today + DAY_MS, staffId),
+      week: pdb.countConfirmed(db, bid, weekStart, weekEnd, staffId),
     };
-    return r.send(200, views.appointmentsPage(ctx, { filter, groups, counts, nowMs: t }));
+    return r.send(200, views.appointmentsPage(ctx, { filter, groups, counts, nowMs: t, staff, staffId }));
   }
 
   function newAppointment(r, ctx, method, body, t) {
     const business = ctx.business;
     const services = pdb.listServices(db, business.id);
+    const staff = staffMod.listStaff(db, business.id, { activeOnly: true });
     const minDate = isoDate(t);
-    if (method === "GET") return r.send(200, views.newAppointmentPage(ctx, { services, minDate }));
+    if (method === "GET") return r.send(200, views.newAppointmentPage(ctx, { services, minDate, staff }));
 
     const values = {
       service_id: String(body.service_id || ""),
@@ -547,8 +558,9 @@ function createPanel(db, opts = {}) {
       name: clean(body.name, 80),
       phone: clean(body.phone, 20),
       outside: body.outside === "1",
+      staff_id: String(body.staff_id || ""),
     };
-    const fail = (error, freeSlots) => r.send(400, views.newAppointmentPage(ctx, { services, values, error, freeSlots, minDate }));
+    const fail = (error, freeSlots) => r.send(400, views.newAppointmentPage(ctx, { services, values, error, freeSlots, minDate, staff }));
     const sid = intIn(values.service_id, 1, 1e12);
     const service = sid && services.find((s) => s.id === sid && s.active);
     if (!service) return fail("Lütfen bir hizmet seçin.");
@@ -563,8 +575,28 @@ function createPanel(db, opts = {}) {
     const endMs = startMs + service.duration_min * 60000;
     if (startMs < t) return fail("Geçmiş bir saate randevu eklenemez.");
     if (startMs > t + 365 * DAY_MS) return fail("En fazla bir yıl sonrasına randevu eklenebilir.");
-    if (!values.outside && !withinHours(business, startMs, endMs)) {
-      return fail("Bu saat çalışma saatleri dışında kalıyor. Yine de eklemek için \"Çalışma saatleri dışında olsa da ekle\" kutusunu işaretleyin.");
+    const OUTSIDE_MSG = "Bu saat çalışma saatleri dışında kalıyor. Yine de eklemek için \"Çalışma saatleri dışında olsa da ekle\" kutusunu işaretleyin.";
+    // Personelli işletme: seçilen personel (ya da "Farketmez" için uygun olanlar); personelsiz: işletme bazında, eskisi gibi
+    let staffPart = {};
+    let pickedStaffId = null;
+    if (staff.length) {
+      const capable = staffMod.capableStaff(db, business.id, service.id);
+      if (!capable.length) return fail("Bu hizmeti yapan aktif personel yok. Personel sayfasından hizmeti bir personele ekleyin.");
+      if (values.staff_id) {
+        const chosen = capable.find((s) => String(s.id) === values.staff_id);
+        if (!chosen) return fail(staff.some((s) => String(s.id) === values.staff_id) ? "Seçtiğiniz personel bu hizmeti vermiyor." : "Lütfen listeden bir personel seçin.");
+        if (!values.outside && !staffMod.staffWorksAt(chosen, business, startMs, endMs)) {
+          return fail(`Bu saat ${chosen.name} için çalışma saatleri dışında ya da izin gününde. Yine de eklemek için "Çalışma saatleri dışında olsa da ekle" kutusunu işaretleyin.`);
+        }
+        pickedStaffId = chosen.id;
+        staffPart = { staffId: chosen.id };
+      } else {
+        const ids = values.outside ? capable.map((s) => s.id) : staffCandidatesAt(db, business, service, startMs);
+        if (!ids.length) return fail(OUTSIDE_MSG);
+        staffPart = { staffCandidates: ids };
+      }
+    } else if (!values.outside && !withinHours(business, startMs, endMs)) {
+      return fail(OUTSIDE_MSG);
     }
 
     let key;
@@ -584,9 +616,10 @@ function createPanel(db, opts = {}) {
       startMs,
       endMs,
       nowMs: t,
+      ...staffPart,
     });
     if (!id) {
-      const free = freeSlotsForDay(db, business, service, startOfLocalDay(startMs), t).map(fmtTime);
+      const free = freeSlotsForDay(db, business, service, startOfLocalDay(startMs), t, pickedStaffId).map(fmtTime);
       return fail("Bu saat başka bir randevuyla çakışıyor. Lütfen başka bir saat seçin.", free);
     }
     if (ph.phone && !existingCustomer) db_.upsertCustomer(db, business.id, { key, phone: ph.phone, name: values.name }, t);

@@ -197,6 +197,79 @@ function matchServices(k, services) {
   return { candidates: tied };
 }
 
+// ---------------------------------------------------------------- Personel (usta) adı
+// "Ahmet", "ahmetle", "Ahmet'e", "Ahmet olsun", "Ahmet Bey", "Ayşe Hanım", "ahmt" (yazım hatası) gibi.
+// Unvanlar ad sayılmaz. Kısa adlarda (≤3 harf) yalnızca tam eşleşme ya da ek kabul edilir ("ali" ≠ "alirim").
+const TITLES = new Set(["usta", "ustaya", "ustayla", "ustanin", "ustam", "bey", "beye", "beyle", "beyin", "hanim", "hanima", "hanimla", "hanimin",
+  "abi", "abiye", "abiyle", "abla", "ablaya", "ablayla", "hoca", "hocam", "hocaya", "hocayla", "dr", "doktor", "doktora", "doktorla", "dt", "personel"]);
+const NAME_SUFFIXES = ["nin", "nun", "yla", "yle", "ile", "den", "dan", "ten", "tan", "nde", "nda", "la", "le", "ya", "ye", "yi", "yu", "in", "un", "de", "da", "te", "ta", "a", "e", "i", "u"];
+
+function stemsOf(tok) {
+  const out = [tok];
+  for (const suf of NAME_SUFFIXES) if (tok.length - suf.length >= 2 && tok.endsWith(suf)) out.push(tok.slice(0, -suf.length));
+  return out;
+}
+
+function nameTokens(name) {
+  return key(name).split(" ").filter((t) => t.length >= 2 && !TITLES.has(t) && !/^\d+$/.test(t));
+}
+
+function nameScore(tok, word) {
+  // Sık kelimeler ("ne kadar" ≠ Kader, "cuma" günü) yalnızca birebir aynıysa ad sayılır
+  if (STOP.has(tok) || isDayWord(tok) || /^\d/.test(tok)) return tok === word ? 3 : 0;
+  let best = 0;
+  for (const st of stemsOf(tok)) {
+    if (st === word) best = Math.max(best, 3);
+    else if (word.length >= 4 && fuzzyEq(st, word)) best = Math.max(best, 2);
+  }
+  return best;
+}
+
+// staff: [{ id, name }]. Dönüş: { staff, tokens } tekse; { candidates } birden fazla aynı adlıysa; { } yoksa.
+// tokens: eşleşen kelimeler (hizmet/gün/saat ayrıştırmasından önce metinden çıkarılır).
+function matchStaff(k, staff) {
+  const toks = tokensOf(k);
+  if (!toks.length || !staff || !staff.length) return {};
+  const cands = [];
+  for (const s of staff) {
+    const words = nameTokens(s.name);
+    if (!words.length) continue;
+    let score = 0, hits = 0;
+    const used = new Set();
+    for (const w of words) {
+      let best = 0, bestTok = null;
+      for (const t of toks) {
+        const sc = nameScore(t, w);
+        if (sc > best) { best = sc; bestTok = t; }
+      }
+      if (best) { score += best; hits++; used.add(bestTok); }
+    }
+    if (hits) cands.push({ s, score, hits, used });
+  }
+  if (!cands.length) return {};
+  cands.sort((a, b) => b.hits - a.hits || b.score - a.score);
+  const [top, second] = cands;
+  if (second && second.hits === top.hits && second.score === top.score) {
+    return { candidates: cands.filter((c) => c.hits === top.hits && c.score === top.score).map((c) => c.s) };
+  }
+  return { staff: top.s, tokens: [...top.used] };
+}
+
+// Metinden kelimeleri (ve yanlarındaki unvanları) çıkarır
+function withoutTokens(k, tokens = []) {
+  const drop = new Set(tokens);
+  return tokensOf(k).filter((t) => !drop.has(t) && !TITLES.has(t)).join(" ");
+}
+
+// "Farketmez", "kim olursa", "herhangi biri". strict: seçim sorusu dışında, yalnızca personel bağlamında
+// ("usta farketmez", "kim müsaitse") kabul edilir; "saat farketmez" personel sayılmaz.
+function staffAny(k, { strict = false } = {}) {
+  if (strict) {
+    return /(^| )(usta|personel|calisan|kuafor|berber|doktor|hoca|uzman|egitmen)\w* (fark ?etmez|farketmiyor|fark etmiyor|farkmaz|olur|herhangi)|(^| )kim (olursa|musait|bos|uygun)|(^| )herhangi (bir )?(usta|personel|calisan|biri)/.test(k);
+  }
+  return /(^| )(fark ?etmez|farketmiyor|fark etmiyor|farkmaz|farkemez|fark etmz|farketmz|herhangi|kim olursa|kim musait|kim bos|kim uygun|hangisi olursa|hangisi musait|biri olsun|hepsi olur|musait olan|bos olan|uygun olan|farketmez)/.test(k);
+}
+
 // ---------------------------------------------------------------- Gün ifadeleri
 const MONTHS = [
   ["ocak", "oca"], ["subat", "sub", "şub"], ["mart", "mar"], ["nisan", "nis"], ["mayis", "may"], ["haziran", "haz"],
@@ -455,6 +528,9 @@ module.exports = {
   yesNo,
   bareNumber,
   matchServices,
+  matchStaff,
+  withoutTokens,
+  staffAny,
   parseDay,
   parseTime,
   inPeriod,

@@ -68,7 +68,7 @@ async function processWebhook(payload) {
     }
     db_.upsertCustomer(db, business.id, { key: m.from, phone: m.phone, name: m.name }, now);
     reminders.touchInbound(db, business.id, m.from, now);
-    log(`[${business.name}] Gelen:`, m.from, "->", m.text || `[${m.type}]`, m.debugShape);
+    log(`[${business.name}] Gelen:`, notify.maskPhone(m.from), "->", m.text || `[${m.type}]`, m.debugShape);
     // Deneme süresi biten / askıdaki işletmede kibar bir "işletmeyi arayın" cevabı gider
     const replies = yonetim.inboundReplies(db, business, m, now);
     for (const r of replies) await sendText(WHATSAPP_TOKEN, m.phoneNumberId, m.sendTo || m.from, r);

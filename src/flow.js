@@ -3,7 +3,8 @@
 // Serbest Türkçe metin src/nlu.js ile anlaşılır; numaralı seçimler eskisi gibi çalışır.
 const db_ = require("./db");
 const nlu = require("./nlu");
-const { freeSlotsForDay, availableDays } = require("./slots");
+const { freeSlotsForDay, availableDays, staffCandidatesAt } = require("./slots");
+const staffMod = require("./staff");
 const { ctaReply } = require("./whatsapp");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate, fmtDateShort } = require("./time");
 const notify = require("./notify");
@@ -15,13 +16,14 @@ const FAQ_HINT = "Randevu için 'randevu' yazabilirsiniz.";
 const S = {
   MENU: "menu",
   SERVICE: "choose_service",
+  STAFF: "choose_staff",
   DAY: "choose_day",
   TIME: "choose_time",
   CONFIRM: "confirm",
   CANCEL_PICK: "cancel_pick",
   CANCEL_CONFIRM: "cancel_confirm",
 };
-const BOOKING_STATES = new Set([S.SERVICE, S.DAY, S.TIME, S.CONFIRM]);
+const BOOKING_STATES = new Set([S.SERVICE, S.STAFF, S.DAY, S.TIME, S.CONFIRM]);
 
 function normalize(text) {
   return (text || "")
@@ -66,7 +68,8 @@ function handle(db, { business, phone, name, text, nowMs }) {
   if (!session || nowMs - session.updatedMs > SESSION_TIMEOUT_MS) session = { state: S.MENU, data: {} };
 
   const save = (state, data = {}) => db_.saveSession(db, business.id, phone, state, data, nowMs);
-  const ctx = { db, business, phone, name, nowMs, save, data: session.data || {}, state: session.state, msg, k: msg.key, n: msg.number, I: msg.intents };
+  const data = session.data || {};
+  const ctx = { db, business, phone, name, nowMs, save, data, state: session.state, msg, k: msg.key, n: msg.number, I: msg.intents, st: stOf(data) };
 
   // Her yerden geçerli komutlar
   if (ctx.I.menuExact) {
@@ -84,6 +87,7 @@ function handle(db, { business, phone, name, text, nowMs }) {
 
   switch (session.state) {
     case S.SERVICE: return onService(ctx);
+    case S.STAFF: return onStaff(ctx);
     case S.DAY: return onDay(ctx);
     case S.TIME: return onTime(ctx);
     case S.CONFIRM: return onConfirm(ctx);
@@ -181,6 +185,164 @@ function unknown(ctx) {
   return [`Bunu tam anlayamadım 🙂\n\n${MENU_LIST}\n\nNumarayı yazabilir ya da fiyat, adres, çalışma saatlerini sorabilirsiniz.`];
 }
 
+// ---- Personel (usta)
+// ctx.st: { staffId } belirli personel, { staffAny: true } boş olan herhangi biri, { } personelsiz işletme.
+// Oturum verisine (data) bu alanlarla yazılır; her adımda taşınır.
+// Seçtirme kapalıyken müşteri bir ad yazarsa: { staffAny: true, staffPrefer: id } (o saatte boşsa ona verilir).
+function stOf(o) {
+  if (!o) return {};
+  if (Number.isInteger(o.staffId)) return { staffId: o.staffId };
+  if (o.staffAny === true) return Number.isInteger(o.staffPrefer) ? { staffAny: true, staffPrefer: o.staffPrefer } : { staffAny: true };
+  if (Number.isInteger(o.staffPrefer)) return { staffPrefer: o.staffPrefer };
+  return {};
+}
+const staffIdOf = (ctx) => (ctx.st && ctx.st.staffId != null ? ctx.st.staffId : null);
+
+// İşletmenin personel durumu (istek başına bir kez okunur)
+function staffInfo(ctx) {
+  if (!ctx._staff) {
+    const list = staffMod.listStaff(ctx.db, ctx.business.id, { activeOnly: true });
+    const ask = list.length >= 2 && staffMod.getSettings(ctx.db, ctx.business.id).askCustomer;
+    ctx._staff = { mode: list.length > 0, ask, list };
+  }
+  return ctx._staff;
+}
+
+// Mesajda personel adı / "farketmez" geçiyor mu. Dönüş: { pend, k (adı çıkarılmış metin), hit, candidates }
+// Müşteriye personel seçtirilmiyorsa yazılan ad tercih olarak tutulur: o saatte boşsa ona, değilse boş olan birine verilir.
+function parseStaff(ctx, k, { inQuestion = false } = {}) {
+  const info = staffInfo(ctx);
+  if (!info.mode) return { pend: {}, k, hit: false };
+  const m = nlu.matchStaff(k, info.list);
+  const rest = nlu.withoutTokens(k, m.tokens || []);
+  if (!info.ask) return m.staff ? { pend: { staffPrefer: m.staff.id }, k: rest, hit: true, prefer: true } : { pend: {}, k, hit: false };
+  if (m.staff) return { pend: { staffId: m.staff.id }, k: rest, hit: true };
+  if (m.candidates) return { pend: {}, k, hit: true, candidates: m.candidates };
+  if (nlu.staffAny(k, { strict: !inQuestion })) return { pend: { staffAny: true }, k, hit: true };
+  return { pend: {}, k, hit: false };
+}
+
+const staffName = (ctx, id) => {
+  const s = id != null ? staffMod.getStaff(ctx.db, ctx.business.id, id) : null;
+  return s ? s.name : null;
+};
+
+// Hizmet belli olunca personeli netleştirir. Soru gerekiyorsa { reply } döner.
+function resolveStaff(ctx, service, pend, prefix) {
+  const info = staffInfo(ctx);
+  if (!info.mode) {
+    ctx.st = {};
+    return { prefix };
+  }
+  const capable = staffMod.capableStaff(ctx.db, ctx.business.id, service.id);
+  if (!capable.length) {
+    ctx.save(S.MENU);
+    return { reply: [prefix + `Şu an ${service.name} için online randevu verilemiyor, lütfen işletmeyi arayın.`] };
+  }
+  let st = pend.staffId != null || pend.staffAny || pend.staffPrefer != null ? stOf(pend) : ctx.st;
+  if (!info.ask) {
+    // Seçtirme kapalı: soru yok, otomatik atama; müşterinin yazdığı ad varsa tercih edilir
+    const prefer = st.staffPrefer != null ? st.staffPrefer : null;
+    if (prefer != null && !capable.some((x) => x.id === prefer)) {
+      prefix += `${staffName(ctx, prefer) || "Seçtiğiniz kişi"} ${service.name} hizmetini vermiyor. `;
+      st = { staffAny: true };
+    } else st = prefer != null ? { staffAny: true, staffPrefer: prefer } : { staffAny: true };
+    if (capable.length === 1) st = { staffId: capable[0].id };
+    ctx.st = st;
+    return { prefix };
+  }
+  if (st.staffId != null && !capable.some((x) => x.id === st.staffId)) {
+    const nm = staffName(ctx, st.staffId);
+    prefix += `${nm || "Seçtiğiniz kişi"} ${service.name} hizmetini vermiyor. `;
+    st = {};
+  }
+  if (st.staffId == null && !st.staffAny) {
+    if (capable.length === 1) st = { staffId: capable[0].id };
+    else if (info.ask) return { reply: askStaff(ctx, service, capable, pend, prefix) };
+    else st = { staffAny: true };
+  }
+  ctx.st = st;
+  return { prefix };
+}
+
+function rawPend(p = {}) {
+  const o = {};
+  if (p.day != null) o.day = p.day;
+  if (p.h != null) { o.h = p.h; o.m = p.m || 0; }
+  if (p.period) o.period = p.period;
+  return o;
+}
+
+function askStaff(ctx, service, list, pend, prefix = "") {
+  ctx.save(S.STAFF, { serviceId: service.id, staffIds: list.map((x) => x.id), pend: rawPend(pend) });
+  const q = staffMod.questionFor(ctx.db, ctx.business);
+  return [prefix + `${q}\n\n${numbered([...list.map(staffMod.label), "Farketmez"])}\n\nNumarasını ya da adını yazabilirsiniz.`];
+}
+
+function onStaff(ctx) {
+  const { serviceId, staffIds = [], pend = {} } = ctx.data;
+  const service = db_.getService(ctx.db, ctx.business.id, serviceId);
+  if (!service) return startBooking(ctx);
+  const { n } = ctx;
+  const again = () => [`Lütfen listeden bir numara yazın (1-${staffIds.length + 1}) ya da adını yazın.`];
+  if (n) {
+    if (n >= 1 && n <= staffIds.length) return advance(ctx, service, { ...pend, staffId: staffIds[n - 1] });
+    if (n === staffIds.length + 1) return advance(ctx, service, { ...pend, staffAny: true });
+    return again();
+  }
+  const ps = parseStaff(ctx, ctx.k, { inQuestion: true });
+  if (ps.hit) {
+    const when = extractWhen(ctx, ps.k);
+    if (ps.candidates) {
+      const list = ps.candidates.filter((x) => staffIds.includes(x.id));
+      if (list.length >= 2) return askStaff(ctx, service, list, { ...pend, ...when }, "Hangisini kastettiniz? ");
+      if (list.length === 1) return advance(ctx, service, { ...pend, ...when, staffId: list[0].id });
+    } else {
+      return advance(ctx, service, { ...pend, ...when, ...ps.pend });
+    }
+  }
+  if (!ctx.I.faq.length) {
+    const when = extractWhen(ctx, ctx.k);
+    if (when.day != null || when.h != null || when.period) {
+      ctx.save(S.STAFF, { serviceId, staffIds, pend: rawPend({ ...pend, ...when }) });
+      return [`Not aldım 👍 ${staffMod.questionFor(ctx.db, ctx.business)} Numarasını ya da adını yazın.`];
+    }
+  }
+  const r = globalIntents(ctx);
+  if (r) return r;
+  return again();
+}
+
+// Mesajda farklı bir personel istendiyse (ör. onay adımında "Mehmet olsun") yeni seçimle devam eder
+function staffSwitch(ctx, service, base) {
+  const ps = parseStaff(ctx, ctx.k);
+  if (!ps.hit || ps.candidates) return null;
+  const cur = ctx.st || {};
+  if (ps.pend.staffId != null && ps.pend.staffId === cur.staffId) return null;
+  if (ps.pend.staffPrefer != null && ps.pend.staffPrefer === cur.staffPrefer) return null;
+  if (ps.pend.staffAny && cur.staffAny) return null;
+  const when = extractWhen(ctx, ps.k);
+  return advance(ctx, service, { ...base, ...when, ...ps.pend });
+}
+
+// O saatte çalışan ve boş olan uygun personel (tercih edilen önce)
+function bookableCandidates(ctx, service, startMs) {
+  const endMs = startMs + service.duration_min * 60000;
+  return staffCandidatesAt(ctx.db, ctx.business, service, startMs, ctx.st.staffPrefer).filter(
+    (id) => !db_.getAppointmentsBetween(ctx.db, ctx.business.id, startMs, endMs, id).length
+  );
+}
+
+// O günkü çalışma aralıkları: personelsiz işletmede işletme saatleri; personelde seçilenin (ya da uygun herkesin) saatleri
+function rangesFor(ctx, service, dayStart) {
+  const info = staffInfo(ctx);
+  const p = localParts(dayStart + 12 * 3600 * 1000);
+  if (!info.mode) return ctx.business.hours[String(p.weekday)] || [];
+  const id = staffIdOf(ctx);
+  const list = staffMod.capableStaff(ctx.db, ctx.business.id, service.id).filter((x) => id == null || x.id === id);
+  return list.flatMap((x) => staffMod.staffRangesForDay(x, ctx.business, dayStart));
+}
+
 // ---- Randevu alma
 function overLimit(ctx) {
   const active = db_.getUpcomingForCustomer(ctx.db, ctx.business.id, ctx.phone, ctx.nowMs);
@@ -230,10 +392,11 @@ function extractWhen(ctx, k, { bareDay = false, bareTime = false } = {}) {
 // onlyIfCue: hizmet/gün/saat ipucu yoksa null döner (menüde bilinmeyen mesaj için).
 function bookFromText(ctx, { onlyIfCue = false } = {}) {
   const services = db_.getServices(ctx.db, ctx.business.id);
-  const sm = nlu.matchServices(ctx.k, services);
-  const pend = extractWhen(ctx, ctx.k, { bareTime: !!sm.service });
+  const ps = parseStaff(ctx, ctx.k);
+  const sm = nlu.matchServices(ps.k, services);
+  const pend = { ...extractWhen(ctx, ps.k, { bareTime: !!sm.service }), ...ps.pend };
   const hasWhen = pend.day != null || pend.h != null;
-  if (onlyIfCue && !sm.service && !sm.candidates && !hasWhen) return null;
+  if (onlyIfCue && !sm.service && !sm.candidates && !hasWhen && !ps.hit) return null;
 
   const limit = overLimit(ctx);
   if (limit) return limit;
@@ -251,6 +414,9 @@ function askAmbiguous(ctx, candidates, pend) {
 
 // Hizmet belli; gün/saat biliniyorsa ileri atla, her durumda onay özetiyle biter
 function advance(ctx, service, pend = {}, prefix = "") {
+  const rs = resolveStaff(ctx, service, pend, prefix);
+  if (rs.reply) return rs.reply;
+  prefix = rs.prefix;
   if (pend.day != null) {
     const chk = checkDay(ctx, service, pend.day);
     if (!chk.ok) return showDays(ctx, service, prefix + chk.msg + " ", { h: pend.h, m: pend.m, period: pend.period });
@@ -267,8 +433,12 @@ function checkDay(ctx, service, dayStart) {
   if (dayStart > today + ctx.business.booking_days * DAY_MS) {
     return { ok: false, msg: `En fazla ${ctx.business.booking_days} gün sonrasına randevu verebiliyoruz.` };
   }
-  if (!(ctx.business.hours[String(wd)] || []).length) return { ok: false, msg: `${nlu.GUNLER[wd]} günleri kapalıyız.` };
-  const slots = freeSlotsForDay(ctx.db, ctx.business, service, dayStart, ctx.nowMs);
+  if (!rangesFor(ctx, service, dayStart).length) {
+    const nm = staffName(ctx, staffIdOf(ctx));
+    if (nm) return { ok: false, msg: `${nm} ${dayStart === today ? "bugün" : fmtDate(dayStart)} çalışmıyor.` };
+    return { ok: false, msg: staffInfo(ctx).mode ? `${fmtDate(dayStart)} için boş saat yok.` : `${nlu.GUNLER[wd]} günleri kapalıyız.` };
+  }
+  const slots = freeSlotsForDay(ctx.db, ctx.business, service, dayStart, ctx.nowMs, staffIdOf(ctx));
   if (!slots.length) return { ok: false, msg: `${dayStart === today ? "Bugün" : fmtDate(dayStart)} için boş saat kalmadı.` };
   return { ok: true, slots };
 }
@@ -281,12 +451,18 @@ const cleanPend = (p = {}) => {
 };
 
 function showDays(ctx, service, prefix = "", pend = {}) {
-  const days = availableDays(ctx.db, ctx.business, service, ctx.nowMs);
+  const days = availableDays(ctx.db, ctx.business, service, ctx.nowMs, 7, staffIdOf(ctx));
   if (!days.length) {
+    const nm = staffName(ctx, staffIdOf(ctx));
+    if (nm && staffInfo(ctx).ask) {
+      // Seçilen kişinin boş günü yok: diğerlerine bakılabilsin diye seçimi aç
+      ctx.st = {};
+      return advance(ctx, service, {}, prefix + `Önümüzdeki günlerde ${nm} için boş saat kalmadı. `);
+    }
     ctx.save(S.MENU);
     return [prefix + `Önümüzdeki günlerde ${service.name} için boş saat kalmadı. Lütfen daha sonra tekrar deneyin.`];
   }
-  ctx.save(S.DAY, { serviceId: service.id, days, pend: cleanPend(pend) });
+  ctx.save(S.DAY, { serviceId: service.id, days, pend: cleanPend(pend), ...ctx.st });
   return [
     prefix +
       `${service.name} için hangi gün uygun?\n\n${numbered(days.map(fmtDateShort))}\n\n` +
@@ -295,7 +471,7 @@ function showDays(ctx, service, prefix = "", pend = {}) {
 }
 
 function showTimes(ctx, service, dayStart, prefix = "", period = null) {
-  const all = freeSlotsForDay(ctx.db, ctx.business, service, dayStart, ctx.nowMs);
+  const all = freeSlotsForDay(ctx.db, ctx.business, service, dayStart, ctx.nowMs, staffIdOf(ctx));
   if (!all.length) return showDays(ctx, service, prefix + "O gün boş saat kalmadı. ");
   let list = all;
   if (period) {
@@ -304,30 +480,31 @@ function showTimes(ctx, service, dayStart, prefix = "", period = null) {
     else prefix += `${nlu.PERIOD_LABEL[period]} için boş saat yok. `;
   }
   const slots = list.slice(0, MAX_SLOTS_SHOWN);
-  ctx.save(S.TIME, { serviceId: service.id, dayStart, slots });
-  return [prefix + `${fmtDate(dayStart)} için boş saatler:\n\n${numbered(slots.map(fmtTime))}\n\nSaat numarasını ya da saati (ör. 14:30) yazın.`];
+  ctx.save(S.TIME, { serviceId: service.id, dayStart, slots, ...ctx.st });
+  const who = staffName(ctx, staffIdOf(ctx));
+  return [prefix + `${fmtDate(dayStart)}${who ? ` ${who}` : ""} için boş saatler:\n\n${numbered(slots.map(fmtTime))}\n\nSaat numarasını ya da saati (ör. 14:30) yazın.`];
 }
 
 // Belirli saat istendi: boşsa onay özeti, değilse en yakın 3 boş saat
 function tryTime(ctx, service, dayStart, h, m, prefix = "") {
-  const all = freeSlotsForDay(ctx.db, ctx.business, service, dayStart, ctx.nowMs);
+  const all = freeSlotsForDay(ctx.db, ctx.business, service, dayStart, ctx.nowMs, staffIdOf(ctx));
   if (!all.length) return showDays(ctx, service, prefix + "O gün boş saat kalmadı. ");
   const p = localParts(dayStart + 12 * 3600 * 1000);
   const hhmm = `${String(h).padStart(2, "0")}:${String(m || 0).padStart(2, "0")}`;
   const target = localToMs(p.year, p.month, p.day, hhmm);
   if (all.includes(target)) return confirmSummary(ctx, service, dayStart, target, prefix);
 
-  const ranges = ctx.business.hours[String(p.weekday)] || [];
+  const ranges = rangesFor(ctx, service, dayStart);
   const durMs = service.duration_min * 60000;
   const inHours = ranges.some(([o, c]) => target >= localToMs(p.year, p.month, p.day, o) && target + durMs <= localToMs(p.year, p.month, p.day, c));
   let why;
   if (target < ctx.nowMs + ctx.business.min_lead_min * 60000) why = `${hhmm} için artık randevu verilemiyor.`;
   else if (!inHours) why = `${hhmm} çalışma saatlerimizin dışında.`;
-  else if (db_.getAppointmentsBetween(ctx.db, ctx.business.id, target, target + durMs).length) why = `${hhmm} dolu.`;
+  else if (staffInfo(ctx).mode || db_.getAppointmentsBetween(ctx.db, ctx.business.id, target, target + durMs).length) why = `${hhmm} dolu.`;
   else why = `${hhmm} için randevu verilemiyor.`;
 
   const near = nlu.nearestSlots(all, target, 3);
-  ctx.save(S.TIME, { serviceId: service.id, dayStart, slots: near });
+  ctx.save(S.TIME, { serviceId: service.id, dayStart, slots: near, ...ctx.st });
   return [
     prefix + `${fmtDate(dayStart)} ${why} En yakın boş saatler:\n\n${numbered(near.map(fmtTime))}\n\n` +
       `Numarasını yazın ya da başka bir saat yazın.`,
@@ -335,11 +512,19 @@ function tryTime(ctx, service, dayStart, h, m, prefix = "") {
 }
 
 function confirmSummary(ctx, service, dayStart, startMs, prefix = "") {
-  ctx.save(S.CONFIRM, { serviceId: service.id, dayStart, startMs });
+  ctx.save(S.CONFIRM, { serviceId: service.id, dayStart, startMs, ...ctx.st });
+  let who = staffName(ctx, staffIdOf(ctx));
+  if (!who && ctx.st.staffPrefer != null) {
+    // Adı yazılan personel o saatte boş mu? Değilse kime verileceği önceden söylenir.
+    const [first] = bookableCandidates(ctx, service, startMs);
+    const preferName = staffName(ctx, ctx.st.staffPrefer);
+    who = staffName(ctx, first);
+    if (first != null && first !== ctx.st.staffPrefer && preferName) prefix += `${preferName} bu saatte dolu, randevu ${who} ile oluşturulacak. `;
+  }
   return [
     prefix +
       `Randevu özeti:\n\n` +
-      `📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}\n\n` +
+      `📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}\n${who ? `👤 ${who}\n` : ""}\n` +
       `1. Onayla\n2. Başka saat seç`,
   ];
 }
@@ -357,9 +542,14 @@ function onService(ctx) {
   const shown = services.filter((s) => ids.includes(s.id));
   let sm = nlu.matchServices(ctx.k, shown);
   if (!sm.service && !sm.candidates) sm = nlu.matchServices(ctx.k, services);
+  const ps = parseStaff(ctx, ctx.k);
+  if (ps.hit && !sm.service && !sm.candidates) {
+    const sm2 = nlu.matchServices(ps.k, shown);
+    if (sm2.service || sm2.candidates) sm = sm2;
+  }
   if (sm.service || sm.candidates) {
-    const when = extractWhen(ctx, ctx.k, { bareTime: !!sm.service });
-    const merged = { ...pend, ...when };
+    const when = extractWhen(ctx, ps.k, { bareTime: !!sm.service });
+    const merged = { ...pend, ...when, ...ps.pend };
     if (sm.service) return advance(ctx, sm.service, merged);
     return askAmbiguous(ctx, sm.candidates, merged);
   }
@@ -374,11 +564,13 @@ function onDay(ctx) {
   if (!service) return startBooking(ctx);
   const { n } = ctx;
   if (n && days[n - 1]) return advance(ctx, service, { ...pend, day: days[n - 1] });
+  const sw = staffSwitch(ctx, service, pend);
+  if (sw) return sw;
 
   const when = extractWhen(ctx, ctx.k, { bareDay: true });
   if (when.day != null) return advance(ctx, service, { ...pend, ...when });
   if (!ctx.I.faq.length && (when.h != null || when.period)) {
-    ctx.save(S.DAY, { serviceId, days, pend: cleanPend({ ...pend, ...when }) });
+    ctx.save(S.DAY, { serviceId, days, pend: cleanPend({ ...pend, ...when }), ...ctx.st });
     const label = when.h != null ? `Saat ${String(when.h).padStart(2, "0")}:${String(when.m).padStart(2, "0")}` : nlu.PERIOD_LABEL[when.period];
     return [`${label} için not aldım 👍 Hangi gün? Listeden numara ya da "yarın", "cuma" gibi yazın.`];
   }
@@ -401,6 +593,8 @@ function onTime(ctx) {
   // Liste gösterildi: tek sayı liste seçimi
   if (n && slots[n - 1]) return confirmSummary(ctx, service, dayStart, slots[n - 1]);
 
+  const sw = staffSwitch(ctx, service, { day: dayStart });
+  if (sw) return sw;
   if (!ctx.I.faq.length) {
     const when = extractWhen(ctx, ctx.k, { bareTime: true });
     if (when.day != null) return advance(ctx, service, when);
@@ -420,6 +614,11 @@ function onConfirm(ctx) {
   const yn = n === 1 ? "yes" : n === 2 ? "no" : nlu.yesNo(k);
   const other = /(^| )baska/.test(k);
   if (ctx.I.cancel && yn !== "yes") return globalIntents(ctx); // "vazgeçtim", "iptal": randevu oluşturulmaz
+  if (n == null) {
+    const sp = localParts(startMs);
+    const sw = staffSwitch(ctx, service, { day: dayStart, h: sp.hour, m: sp.minute });
+    if (sw) return sw;
+  }
 
   if (other || yn === "no") {
     // "başka saat", "hayır", "yarın olsun", "saat 11" gibi değişiklikler
@@ -458,6 +657,12 @@ function book(ctx, service, dayStart, startMs) {
   if (startMs < ctx.nowMs + ctx.business.min_lead_min * 60000) {
     return showTimes(ctx, service, dayStart, "Bu saat artık geçti. ");
   }
+  const info = staffInfo(ctx);
+  const staffPart = !info.mode
+    ? {}
+    : ctx.st.staffId != null
+      ? { staffId: ctx.st.staffId }
+      : { staffCandidates: staffCandidatesAt(ctx.db, ctx.business, service, startMs, ctx.st.staffPrefer) };
   const id = db_.bookAppointment(ctx.db, {
     businessId: ctx.business.id,
     serviceId: service.id,
@@ -466,23 +671,29 @@ function book(ctx, service, dayStart, startMs) {
     startMs,
     endMs: startMs + service.duration_min * 60000,
     nowMs: ctx.nowMs,
+    ...staffPart,
   });
   if (!id) return showTimes(ctx, service, dayStart, "Üzgünüm, bu saat az önce doldu. ");
   notify.emit(ctx.db, { type: "booked", businessId: ctx.business.id, appointmentId: id, source: "bot", nowMs: ctx.nowMs });
   ctx.save(S.MENU);
+  const row = info.mode ? ctx.db.prepare("SELECT staff_id FROM appointments WHERE id = ?").get(id) : null;
+  const who = row ? staffName(ctx, row.staff_id) : null;
   return [
     `✅ Randevunuz oluşturuldu!\n\n` +
-      `📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}\n📍 ${ctx.business.name}\n\n` +
+      `📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}\n${who ? `👤 ${who}\n` : ""}📍 ${ctx.business.name}\n\n` +
       `İptal etmek isterseniz "3" yazabilirsiniz.`,
   ];
 }
 
 // ---- Randevularım
+// "21 Aralık Pazartesi 14:00 - Saç kesimi · Ahmet" (personel varsa unvansız adıyla)
+const apptLine = (a) => `${fmtDate(a.start_ms)} ${fmtTime(a.start_ms)} - ${a.service_name}${a.staff_name ? ` · ${a.staff_name}` : ""}`;
+
 function listMine(ctx) {
   ctx.save(S.MENU);
   const list = db_.getUpcomingForCustomer(ctx.db, ctx.business.id, ctx.phone, ctx.nowMs);
   if (!list.length) return ['Yaklaşan randevunuz yok. Randevu almak için "1" yazın.'];
-  const lines = list.map((a) => `${fmtDate(a.start_ms)} ${fmtTime(a.start_ms)} - ${a.service_name}`);
+  const lines = list.map(apptLine);
   return [`Yaklaşan randevularınız:\n\n${numbered(lines)}`];
 }
 
@@ -494,14 +705,14 @@ function startCancel(ctx, prefix = "") {
     return [prefix + 'İptal edilecek yaklaşan randevunuz yok. Randevu almak için "1" yazabilirsiniz.'];
   }
   ctx.save(S.CANCEL_PICK, { ids: list.map((a) => a.id) });
-  const lines = list.map((a) => `${fmtDate(a.start_ms)} ${fmtTime(a.start_ms)} - ${a.service_name}`);
+  const lines = list.map(apptLine);
   return [prefix + `Hangi randevuyu iptal etmek istiyorsunuz?\n\n${numbered(lines)}\n\nNumarasını yazın.`];
 }
 
 function askCancelConfirm(ctx, appt) {
   ctx.save(S.CANCEL_CONFIRM, { id: appt.id });
   return [
-    `${fmtDate(appt.start_ms)} ${fmtTime(appt.start_ms)} - ${appt.service_name} randevusu iptal edilsin mi?\n\n1. Evet, iptal et\n2. Hayır`,
+    `${apptLine(appt)} randevusu iptal edilsin mi?\n\n1. Evet, iptal et\n2. Hayır`,
   ];
 }
 

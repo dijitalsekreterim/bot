@@ -48,9 +48,11 @@ function dueReminders(db, nowMs) {
   for (const k of KINDS) {
     const rows = db
       .prepare(
-        `SELECT a.*, s.name AS service_name, b.name AS business_name, b.phone_number_id, li.last_ms, c.phone AS known_phone
+        `SELECT a.*, s.name AS service_name, b.name AS business_name, b.phone_number_id, li.last_ms, c.phone AS known_phone,
+                st.name AS staff_name
          FROM appointments a
          JOIN services s ON s.id = a.service_id
+         LEFT JOIN staff st ON st.id = a.staff_id AND st.business_id = a.business_id
          JOIN businesses b ON b.id = a.business_id AND b.active = 1
          LEFT JOIN customers c ON c.business_id = a.business_id AND c.customer_key = a.customer_phone
          LEFT JOIN last_inbound li ON li.business_id = a.business_id AND li.customer_phone = a.customer_phone
@@ -81,14 +83,14 @@ function reminderText(r, nowMs) {
   const when = `${day.charAt(0).toLocaleUpperCase("tr")}${day.slice(1)} saat ${fmtTime(r.start_ms)}`;
   // İşletme adına ek (-da/-de) getirmemek için ayrı yazılır
   return (
-    `⏰ Randevu hatırlatması\n${when}\n${r.business_name} · ${r.service_name}\n\n` +
+    `⏰ Randevu hatırlatması\n${when}\n${r.business_name} · ${r.service_name}${r.staff_name ? ` · ${r.staff_name}` : ""}\n\n` +
     `Gelemeyecekseniz "randevularım" yazıp iptal edebilirsiniz.`
   );
 }
 
-// Şablon parametreleri: {{1}} işletme, {{2}} gün ve saat, {{3}} hizmet
+// Şablon parametreleri: {{1}} işletme, {{2}} gün ve saat, {{3}} hizmet (personel varsa "Saç kesimi · Ahmet")
 function templateParams(r, nowMs) {
-  return [r.business_name, `${dayWord(r.start_ms, nowMs)} ${fmtTime(r.start_ms)}`, r.service_name];
+  return [r.business_name, `${dayWord(r.start_ms, nowMs)} ${fmtTime(r.start_ms)}`, r.staff_name ? `${r.service_name} · ${r.staff_name}` : r.service_name];
 }
 
 function markReminder(db, appointmentId, kind, result, nowMs) {

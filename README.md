@@ -57,6 +57,16 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 
 **Güvenlik:** scrypt ile şifre özeti, 30 gün kayan oturum (HttpOnly, Secure, SameSite=Lax çerez), her formda CSRF anahtarı, e-posta ve IP başına 15 dakikada en fazla 5 hatalı giriş, tüm sorgular giriş yapan işletmeyle sınırlı, tüm çıktılar kaçışlanır, güvenlik başlıkları (CSP vb.), istek gövdesi en fazla 64 KB.
 
+## Personel
+
+Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı kısa açıklama (ör. "Kadın saç"), aktif/pasif, yapabildiği hizmetler (hiçbiri seçilmezse tüm hizmetler), kendi çalışma saatleri (yoksa işletme saatleri), haftalık izin günü ve izinli tarihler.
+
+- **Personel yoksa** her şey eskisi gibi: tek takvim, işletme saatleri.
+- **Personel varsa** boş saatler ve çakışma personel bazında hesaplanır: aynı saatte farklı personele ayrı randevu alınabilir, aynı personele alınamaz. Kontrol ve kayıt tek işlemde yapılır, eşzamanlı isteklerde çift randevu oluşmaz. Personel eklenmeden önce alınmış (personelsiz) randevular o saatte tüm personeli meşgul sayar.
+- **"Müşteriye personel seçtir"** (varsayılan kapalı): kapalıyken bot personel sormaz, randevu o saatte boş olan ve hizmeti yapan bir personele otomatik verilir; müşteri bir ad yazarsa ve o kişi boşsa ona verilir. Açıkken (en az 2 aktif personel varsa) bot sektöre göre sorar (ör. "Hangi kuaförümüzden hizmet almak istersiniz?"), altında numaralı liste ve "Farketmez" seçeneği olur. Soru metni panelden değiştirilebilir; boşsa sektörün varsayılanı kullanılır.
+- Bot "Ahmet", "ahmetle", "Ahmet'e", "Ahmet Bey", "Ayşe Hanım", yazım hatalı adlar ve "yarın 3'te Ahmet'e saç kesimi" gibi tek mesajı anlar; "usta, abi, abla, bey, hanım, hoca, doktor, dr" gibi hitaplar yok sayılır.
+- Onay özeti, hatırlatma, sahip bildirimi, günlük özet ve panel listesi personel adını unvansız gösterir (ör. "Saç kesimi · Ahmet"). Panel randevu listesinde personele göre filtre, elle randevu ekranında personel seçimi vardır.
+
 ## Kalıcı depolama (önemli)
 
 Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya **Persistent Storage** ekleyip hedef yolu `/app/data` yapın. Eklenmezse her yeni yayında randevular silinir.
@@ -74,6 +84,7 @@ Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya
 - `src/db.js`: veritabanı
 - `src/whatsapp.js`: WhatsApp API
 - `src/reminders.js`: randevu hatırlatmaları
+- `src/staff.js`: personel, personel ayarları ve çalışma saatleri
 - `src/panel/`: işletme sahibi paneli (`router.js` sayfalar, `auth.js` güvenlik, `views.js` HTML, `db.js` panel tabloları)
 - `test/`: testler
 

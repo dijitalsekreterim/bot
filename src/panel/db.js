@@ -123,21 +123,29 @@ const setServiceActive = (db, businessId, id, active) =>
 
 // ---- Randevular
 const APPT_SELECT = `
-  SELECT a.*, s.name AS service_name, c.phone AS known_phone, c.name AS known_name
+  SELECT a.*, s.name AS service_name, c.phone AS known_phone, c.name AS known_name, st.name AS staff_name
   FROM appointments a
   JOIN services s ON s.id = a.service_id
+  LEFT JOIN staff st ON st.id = a.staff_id AND st.business_id = a.business_id
   LEFT JOIN customers c ON c.business_id = a.business_id AND c.customer_key = a.customer_phone`;
 
-function listAppointments(db, businessId, fromMs, toMs, desc = false) {
+// staffId verilirse yalnızca o personelin randevuları
+function listAppointments(db, businessId, fromMs, toMs, desc = false, staffId = null) {
+  const sf = staffId != null ? " AND a.staff_id = ?" : "";
+  const args = [businessId, fromMs, toMs, ...(staffId != null ? [staffId] : [])];
   return db
-    .prepare(`${APPT_SELECT} WHERE a.business_id = ? AND a.start_ms >= ? AND a.start_ms < ? ORDER BY a.start_ms ${desc ? "DESC" : "ASC"}, a.id`)
-    .all(businessId, fromMs, toMs);
+    .prepare(`${APPT_SELECT} WHERE a.business_id = ? AND a.start_ms >= ? AND a.start_ms < ?${sf} ORDER BY a.start_ms ${desc ? "DESC" : "ASC"}, a.id`)
+    .all(...args);
 }
 const getAppointment = (db, businessId, id) => db.prepare(`${APPT_SELECT} WHERE a.business_id = ? AND a.id = ?`).get(businessId, id);
-const countConfirmed = (db, businessId, fromMs, toMs) =>
-  db
-    .prepare("SELECT COUNT(*) AS n FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms >= ? AND start_ms < ?")
-    .get(businessId, fromMs, toMs).n;
+const countConfirmed = (db, businessId, fromMs, toMs, staffId = null) =>
+  staffId != null
+    ? db
+        .prepare("SELECT COUNT(*) AS n FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms >= ? AND start_ms < ? AND staff_id = ?")
+        .get(businessId, fromMs, toMs, staffId).n
+    : db
+        .prepare("SELECT COUNT(*) AS n FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms >= ? AND start_ms < ?")
+        .get(businessId, fromMs, toMs).n;
 const cancelByOwner = (db, businessId, id) =>
   db.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ? AND business_id = ? AND status = 'confirmed'").run(id, businessId)
     .changes > 0;

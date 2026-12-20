@@ -123,14 +123,16 @@ const SOURCE_NOTE = {
 function eventText(type, a, nowMs, source = "bot") {
   const name = a.customer_name || "İsimsiz müşteri";
   const note = (SOURCE_NOTE[type] && SOURCE_NOTE[type][source]) || "";
-  const body = `${name} · ${a.service_name} · ${whenText(a.start_ms, nowMs)}`;
+  const body = `${name} · ${a.service_name}${a.staff_name ? ` · ${a.staff_name}` : ""} · ${whenText(a.start_ms, nowMs)}`;
   return type === "cancelled" ? `❌ İptal: ${body}${note}` : `📅 Yeni randevu: ${body}${note}`;
 }
 
 function summaryText(list, dayMs) {
   const dayLabel = fmtDate(startOfLocalDay(dayMs) + 12 * HOUR_MS);
   if (!list.length) return `☀️ Günaydın! Bugün randevu yok. (${dayLabel})`;
-  const shown = list.slice(0, MAX_SUMMARY_LINES).map((a) => `${fmtTime(a.start_ms)} ${a.customer_name || "İsimsiz müşteri"} · ${a.service_name}`);
+  const shown = list
+    .slice(0, MAX_SUMMARY_LINES)
+    .map((a) => `${fmtTime(a.start_ms)} ${a.customer_name || "İsimsiz müşteri"} · ${a.service_name}${a.staff_name ? ` · ${a.staff_name}` : ""}`);
   const more = list.length > MAX_SUMMARY_LINES ? `\n… ve ${list.length - MAX_SUMMARY_LINES} randevu daha` : "";
   return `☀️ Günaydın! Bugünkü randevular (${dayLabel}):\n\n${shown.join("\n")}${more}\n\nToplam ${list.length} randevu.`;
 }
@@ -141,7 +143,7 @@ function eventTemplateParams(type, a, nowMs) {
   const p = localParts(a.start_ms);
   const when = `${p.day} ${AYLAR[p.month - 1]} ${fmtTime(a.start_ms)}`;
   const state = type === "cancelled" ? "iptal edildi" : "oluşturuldu";
-  return [a.customer_name || "İsimsiz müşteri", when, a.service_name, state].map(templateParam);
+  return [a.customer_name || "İsimsiz müşteri", when, a.staff_name ? `${a.service_name} · ${a.staff_name}` : a.service_name, state].map(templateParam);
 }
 
 function templateParam(text) {
@@ -153,8 +155,9 @@ function templateParam(text) {
 function loadAppointment(db, businessId, appointmentId) {
   return db
     .prepare(
-      `SELECT a.*, s.name AS service_name, COALESCE(a.customer_name, c.name) AS customer_name
+      `SELECT a.*, s.name AS service_name, COALESCE(a.customer_name, c.name) AS customer_name, st.name AS staff_name
        FROM appointments a JOIN services s ON s.id = a.service_id
+       LEFT JOIN staff st ON st.id = a.staff_id AND st.business_id = a.business_id
        LEFT JOIN customers c ON c.business_id = a.business_id AND c.customer_key = a.customer_phone
        WHERE a.business_id = ? AND a.id = ?`
     )
@@ -165,8 +168,9 @@ function todaysAppointments(db, businessId, nowMs) {
   const from = startOfLocalDay(nowMs);
   return db
     .prepare(
-      `SELECT a.start_ms, s.name AS service_name, COALESCE(a.customer_name, c.name) AS customer_name
+      `SELECT a.start_ms, s.name AS service_name, COALESCE(a.customer_name, c.name) AS customer_name, st.name AS staff_name
        FROM appointments a JOIN services s ON s.id = a.service_id
+       LEFT JOIN staff st ON st.id = a.staff_id AND st.business_id = a.business_id
        LEFT JOIN customers c ON c.business_id = a.business_id AND c.customer_key = a.customer_phone
        WHERE a.business_id = ? AND a.status = 'confirmed' AND a.start_ms >= ? AND a.start_ms < ?
        ORDER BY a.start_ms, a.id`

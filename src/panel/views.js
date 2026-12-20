@@ -93,6 +93,7 @@ const TABS = [
   ["randevular", "/panel/randevular", "Randevular"],
   ["yeni", "/panel/randevular/yeni", "+ Randevu ekle"],
   ["hizmetler", "/panel/hizmetler", "Hizmetler"],
+  ["personel", "/panel/personel", "Personel"],
   ["saatler", "/panel/saatler", "Çalışma saatleri"],
   ["bildirimler", "/panel/bildirimler", "Bildirimler"],
   ["bilgiler", "/panel/bilgiler", "İşletme bilgileri"],
@@ -186,14 +187,20 @@ function apptItem(a, nowMs) {
   const canCancel = a.status === "confirmed" && a.end_ms > nowMs;
   return html`<li class="appt${raw(a.status === "cancelled" ? " off" : "")}">
 <div class="t">${fmtTime(a.start_ms)}<small>${fmtTime(a.end_ms)}</small></div>
-<div class="i"><div><b>${a.service_name}</b></div><div>${a.customer_name || a.known_name || "İsimsiz müşteri"}</div><div class="muted">${phoneLabel(a)}</div></div>
+<div class="i"><div><b>${a.service_name}</b>${a.staff_name ? html` · ${a.staff_name}` : ""}</div><div>${a.customer_name || a.known_name || "İsimsiz müşteri"}</div><div class="muted">${phoneLabel(a)}</div></div>
 <div class="s">${statusBadge(a, nowMs)}${canCancel ? html`<a class="btn ghost sm" href="/panel/randevular/${a.id}/iptal">İptal et</a>` : ""}</div></li>`;
 }
 
-function appointmentsPage(ctx, { filter, groups, counts, nowMs }) {
+function appointmentsPage(ctx, { filter, groups, counts, nowMs, staff = [], staffId = null }) {
+  const pq = staffId != null ? `&p=${staffId}` : "";
   const body = html`<h1>Randevular</h1>
 <div class="stats"><div class="stat"><b>${counts.today}</b><span>Bugün</span></div><div class="stat"><b>${counts.week}</b><span>Bu hafta</span></div></div>
-<div class="filters">${FILTERS.map(([k, label]) => html`<a href="/panel/randevular?g=${k}"${raw(k === filter ? ' class="on"' : "")}>${label}</a>`)}</div>
+<div class="filters">${FILTERS.map(([k, label]) => html`<a href="/panel/randevular?g=${k}${pq}"${raw(k === filter ? ' class="on"' : "")}>${label}</a>`)}</div>
+${staff.length
+  ? html`<div class="filters"><a href="/panel/randevular?g=${filter}"${raw(staffId == null ? ' class="on"' : "")}>Tüm personel</a>${staff.map(
+      (s) => html`<a href="/panel/randevular?g=${filter}&p=${s.id}"${raw(s.id === staffId ? ' class="on"' : "")}>${s.name}</a>`
+    )}</div>`
+  : ""}
 ${groups.length
   ? groups.map((g) => html`<h2>${g.label}</h2><ul class="list">${g.items.map((a) => apptItem(a, nowMs))}</ul>`)
   : html`<div class="card empty">${filter === "gecmis" ? "Son 30 günde randevu yok." : "Bu aralıkta randevu yok."}</div>`}
@@ -203,7 +210,7 @@ ${groups.length
 
 function cancelPage(ctx, { appt, canNotify }) {
   const body = html`<h1>Randevu iptali</h1>
-<div class="card"><p><b>${appt.service_name}</b><br>${fmtDate(appt.start_ms)}, ${fmtTime(appt.start_ms)}–${fmtTime(appt.end_ms)}<br>
+<div class="card"><p><b>${appt.service_name}</b>${appt.staff_name ? html` · ${appt.staff_name}` : ""}<br>${fmtDate(appt.start_ms)}, ${fmtTime(appt.start_ms)}–${fmtTime(appt.end_ms)}<br>
 ${appt.customer_name || appt.known_name || "İsimsiz müşteri"} · <span class="muted">${phoneLabel(appt)}</span></p>
 <p>Bu randevu iptal edilsin mi? Saat tekrar boşa çıkar ve bot başka müşterilere önerebilir.</p>
 <form method="post" action="/panel/randevular/${appt.id}/iptal">${csrfField(ctx.csrf)}
@@ -214,7 +221,7 @@ ${canNotify
   return layout({ ...ctx, active: "randevular" }, "Randevu iptali", body);
 }
 
-function newAppointmentPage(ctx, { services, values = {}, error, freeSlots, minDate }) {
+function newAppointmentPage(ctx, { services, values = {}, error, freeSlots, minDate, staff = [] }) {
   const active = services.filter((s) => s.active);
   const body = html`<h1>Randevu ekle</h1>
 <p class="muted">Telefonla ya da yüz yüze alınan randevular için. Çakışan saat kabul edilmez.</p>
@@ -225,6 +232,12 @@ ${active.length
 <label for="service_id">Hizmet</label><select id="service_id" name="service_id" required>
 ${active.map((s) => html`<option value="${s.id}"${raw(String(values.service_id) === String(s.id) ? " selected" : "")}>${s.name} (${s.duration_min} dk)</option>`)}
 </select>
+${staff.length
+  ? html`<label for="staff_id">Personel</label><select id="staff_id" name="staff_id">
+<option value="">Farketmez (o saatte boş olan)</option>
+${staff.map((s) => html`<option value="${s.id}"${raw(String(values.staff_id) === String(s.id) ? " selected" : "")}>${s.description ? `${s.name} (${s.description})` : s.name}</option>`)}
+</select>`
+  : ""}
 <div class="row"><div><label for="date">Tarih</label><input id="date" type="date" name="date" value="${values.date || minDate}" min="${minDate}" required></div>
 <div><label for="time">Saat</label><input id="time" type="time" name="time" value="${values.time || ""}" step="300" required></div></div>
 <label for="name">Müşteri adı</label><input id="name" type="text" name="name" value="${values.name || ""}" maxlength="80" required>
