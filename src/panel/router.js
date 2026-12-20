@@ -56,7 +56,7 @@ const FLASH = {
 };
 
 Object.assign(FLASH, YON_FLASH, staffPage.FLASH);
-const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok"]);
+const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok", "personel_pasif_randevulu"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları

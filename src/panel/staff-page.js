@@ -14,6 +14,8 @@ const FLASH = {
   personel_eklendi: "Personel eklendi.",
   personel_guncellendi: "Personel güncellendi.",
   personel_durum: "Personel durumu güncellendi.",
+  personel_pasif_randevulu:
+    "Personel pasif yapıldı, ancak gelecekte randevuları var. Bu randevular iptal edilmedi ve takvimde görünmeye devam ediyor; gerekirse müşterileri arayıp randevuları iptal edin ya da yeniden planlayın.",
   personel_ayar: "Personel ayarları kaydedildi.",
 };
 
@@ -217,8 +219,11 @@ function handle(r, ctx, { db, path, method, body, t, helpers }) {
   if ((mm = /^\/panel\/personel\/(\d{1,12})\/durum$/.exec(path)) && method === "POST") {
     const s = staffMod.getStaff(db, b.id, Number(mm[1]));
     if (!s) return notFound(r, views);
-    staffMod.setStaffActive(db, b.id, s.id, body.active === "1");
-    return r.redirect("/panel/personel?m=personel_durum");
+    const active = body.active === "1";
+    staffMod.setStaffActive(db, b.id, s.id, active);
+    // Pasif yapılan personelin gelecek randevuları sessizce sahipsiz kalmasın: işletme uyarılır
+    const future = !active && db.prepare("SELECT 1 FROM appointments WHERE business_id = ? AND staff_id = ? AND status = 'confirmed' AND start_ms > ? LIMIT 1").get(b.id, s.id, t);
+    return r.redirect(`/panel/personel?m=${future ? "personel_pasif_randevulu" : "personel_durum"}`);
   }
 
   return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/personel", label: "Personele dön" }));

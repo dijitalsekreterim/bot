@@ -1,7 +1,7 @@
 // Personel (usta) yönetimi: işletmenin çalışanları, yapabildikleri hizmetler, kendi çalışma saatleri ve izin günleri.
 // Aktif personeli olmayan işletmede hiçbir şey değişmez: bot ve panel eskisi gibi işletme bazında çalışır.
 // Veritabanı değişiklikleri yalnızca eklemelidir (yeni tablo / yeni sütun).
-const { localParts, localToMs } = require("./time");
+const { localParts, localToMs, startOfLocalDay } = require("./time");
 
 const columns = (db, table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
 
@@ -184,10 +184,12 @@ function staffRangesForDay(staff, business, dayStartMs) {
   return hours[String(p.weekday)] || [];
 }
 
-// Randevu [startMs, endMs) personelin çalışma saatleri içinde mi
+// Randevu [startMs, endMs) personelin çalışma saatleri içinde mi.
+// staffRangesForDay günün başlangıcını bekler (öğlene 12 saat ekleyerek günü bulur); randevu saati
+// doğrudan verilirse öğleden sonraki saatlerde ertesi günün programı okunur. Bu yüzden günün başı verilir.
 function staffWorksAt(staff, business, startMs, endMs) {
   const p = localParts(startMs);
-  return staffRangesForDay(staff, business, startMs).some(([o, c]) => startMs >= localToMs(p.year, p.month, p.day, o) && endMs <= localToMs(p.year, p.month, p.day, c));
+  return staffRangesForDay(staff, business, startOfLocalDay(startMs)).some(([o, c]) => startMs >= localToMs(p.year, p.month, p.day, o) && endMs <= localToMs(p.year, p.month, p.day, c));
 }
 
 // Listede gösterim: "Ahmet (Erkek saç)"

@@ -149,6 +149,27 @@ test("personel sayfası: giriş ister, menüde 'Personel', ekleme/düzenleme/pas
   }
 });
 
+test("personel: gelecek randevusu olan personel pasif yapılınca uyarı gösterilir, randevu silinmez", async () => {
+  const env = await start();
+  try {
+    const c = await setupOwner(env);
+    const sid = staffMod.addStaff(env.db, env.A, { name: "Ahmet" }, NOW);
+    const bos = staffMod.addStaff(env.db, env.A, { name: "Mehmet" }, NOW);
+    const svc = pdb.listServices(env.db, env.A)[0];
+    const start = localToMs(2026, 12, 22, "15:00");
+    db_.bookAppointment(env.db, { businessId: env.A, serviceId: svc.id, phone: "905550000009", name: "Can", startMs: start, endMs: start + 30 * 60000, nowMs: NOW, staffId: sid });
+    const r = await c.submit("/panel/personel", `/panel/personel/${sid}/durum`, { active: "0" });
+    assert.equal(r.location, "/panel/personel?m=personel_pasif_randevulu");
+    assert.match((await c.get(r.location)).text, /gelecekte randevuları var/);
+    // randevusu olmayan personel: normal mesaj
+    assert.equal((await c.submit("/panel/personel", `/panel/personel/${bos}/durum`, { active: "0" })).location, "/panel/personel?m=personel_durum");
+    assert.equal(env.db.prepare("SELECT COUNT(*) AS n FROM appointments WHERE status = 'confirmed'").get().n, 1);
+    assert.match((await c.get("/panel/randevular?tarih=2026-12-22")).text + (await c.get("/panel/takvim?tarih=2026-12-22")).text, /Can/);
+  } finally {
+    await env.close();
+  }
+});
+
 test("personel: CSRF'siz POST reddedilir", async () => {
   const env = await start();
   try {
