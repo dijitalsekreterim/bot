@@ -48,7 +48,7 @@ ${box("notify_daily_summary", "Her sabah 08:00'de günün randevu listesini gön
 async function handle(r, ctx, { db, path, method, body, url, t }) {
   const bid = ctx.business.id;
   const m = url.searchParams.get("m");
-  const flash = m && FLASH[m] ? { type: FLASH[m][0], text: FLASH[m][1] } : ctx.flash;
+  const flash = m && Object.hasOwn(FLASH, m) ? { type: FLASH[m][0], text: FLASH[m][1] } : ctx.flash;
   const c = { ...ctx, flash };
 
   if (path === "/panel/bildirimler/test") {

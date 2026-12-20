@@ -406,6 +406,17 @@ function onConfirm(ctx) {
     if (when.day != null || when.h != null) return advance(ctx, service, { day: dayStart, ...when });
     return showTimes(ctx, service, dayStart);
   }
+  // "tamam iptal", "ok vazgeçtim": iptal işareti varken randevu oluşturulmaz
+  if (yn === "yes" && ctx.I.cancel) return ['Emin olamadım 🙂 Onaylamak için "1" ya da "evet", vazgeçmek için "vazgeç" yazın.'];
+  if (yn === "yes" && n == null) {
+    // "tamam saat 16 olsun", "evet ama cuma": özetten farklı gün/saat istenirse onaylanmaz, yeni özet gösterilir
+    const when = extractWhen(ctx, k);
+    const sp = localParts(startMs);
+    const dayDiff = when.day != null && when.day !== dayStart;
+    const timeDiff = when.h != null && (when.h !== sp.hour || (when.m || 0) !== sp.minute);
+    if (timeDiff) return advance(ctx, service, { day: dayStart, ...when });
+    if (dayDiff) return advance(ctx, service, when.h == null && !when.period ? { ...when, h: sp.hour, m: sp.minute } : when);
+  }
   if (yn === "yes") return book(ctx, service, dayStart, startMs);
   if (yn === "mixed") return ['Emin olamadım 🙂 Onaylamak için "1" ya da "evet", başka saat için "2" yazın.'];
   if (/(^| )emin/.test(k)) {

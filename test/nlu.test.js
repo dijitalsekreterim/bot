@@ -253,3 +253,28 @@ test("bizinfo doğrulama", () => {
   assert.equal(ok.error, undefined);
   assert.equal(ok.info.address, "A, B");
 });
+
+test("onay adımı: farklı saat/gün ya da iptal işareti varsa randevu oluşmaz", () => {
+  let env = setup();
+  env.say("saç kesimi yarın 15:00");
+  const r = env.say("tamam saat 16 olsun");
+  assert.match(r, /Randevu özeti[\s\S]*16:00/);
+  assert.equal(upcoming(env).length, 0);
+  assert.match(env.say("evet"), /oluşturuldu[\s\S]*16:00/);
+
+  env = setup();
+  env.say("saç kesimi yarın 15:00");
+  assert.match(env.say("evet ama cuma"), /Randevu özeti[\s\S]*25 Aralık Cuma/);
+  assert.equal(upcoming(env).length, 0);
+
+  for (const msg of ["tamam iptal", "ok iptal et"]) {
+    env = setup();
+    env.say("saç kesimi yarın 15:00");
+    assert.match(env.say(msg), /Emin olamadım/);
+    assert.equal(upcoming(env).length, 0);
+  }
+
+  env = setup();
+  env.say("saç kesimi yarın 15:00");
+  assert.match(env.say("evet 15:00 uygun"), /oluşturuldu/);
+});
