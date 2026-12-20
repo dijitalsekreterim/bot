@@ -64,8 +64,36 @@ async function sendTemplate(token, phoneNumberId, to, name, lang, params) {
   return postMessage(token, phoneNumberId, templatePayload(to, name, lang, params));
 }
 
+// Düğmeli mesaj (bağlantı uzun adres yerine "⭐ Yorum yaz" gibi bir düğme olarak görünür).
+// reply: { body, button (≤20 karakter), url (https) }
+function ctaPayload(to, reply) {
+  return {
+    messaging_product: "whatsapp",
+    ...target(to),
+    type: "interactive",
+    interactive: {
+      type: "cta_url",
+      body: { text: String(reply.body).slice(0, 1024) },
+      action: { name: "cta_url", parameters: { display_text: String(reply.button).slice(0, 20), url: reply.url } },
+    },
+  };
+}
+
+// Düğmeli cevap nesnesi; metne çevrilince (kayıt, test) gövde + bağlantı olur
+function ctaReply(body, button, url) {
+  return { body, button, url, toString: () => `${body}\n${url}` };
+}
+
+const isCta = (r) => r && typeof r === "object" && typeof r.url === "string" && /^https:\/\//.test(r.url) && r.button;
+
+// text: düz metin ya da ctaReply nesnesi. Düğme gönderilemezse (eski istemci vb.) düz metne düşer.
 async function sendText(token, phoneNumberId, to, text) {
-  return postMessage(token, phoneNumberId, textPayload(to, text));
+  if (isCta(text)) {
+    const ok = await postMessage(token, phoneNumberId, ctaPayload(to, text));
+    if (ok) return ok;
+    return postMessage(token, phoneNumberId, textPayload(to, String(text)));
+  }
+  return postMessage(token, phoneNumberId, textPayload(to, String(text)));
 }
 
 async function postMessage(token, phoneNumberId, payload) {
@@ -120,4 +148,4 @@ function extractMessages(payload) {
   return out;
 }
 
-module.exports = { log, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload };
+module.exports = { log, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload, ctaPayload, ctaReply, isCta };

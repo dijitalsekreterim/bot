@@ -287,3 +287,12 @@ test("SSS: yorum / değerlendirme bağlantısı", () => {
   assert.match(nlu.faqAnswer("review", { review_url: "https://share.google/abc" }, []), /share\.google\/abc/);
   assert.match(nlu.faqAnswer("review", {}, []), /yakında/);
 });
+
+test("SSS: yorum bağlantısı varken düğmeli cevap döner", () => {
+  const env = setup({ review_url: "https://g.page/r/abc/review" });
+  const out = handleMessage(env.db, { business: env.business, phone: "905551112233", name: "Ali", text: "Değerlendirme linki", nowMs: NOW });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].button, "⭐ Yorum yaz");
+  assert.equal(out[0].url, "https://g.page/r/abc/review");
+  assert.ok(!out[0].body.includes("g.page"));
+});

@@ -9,6 +9,7 @@
 // - Herkese gönderilir (yalnızca memnun müşteriye sormak Google kurallarına aykırıdır), ödül/indirim vaat edilmez.
 // - WhatsApp 24 saat kuralı: pencere içindeyse düz metin; değilse REVIEW_TEMPLATE varsa şablon,
 //   yoksa atlanır ve kaydedilir.
+const { ctaReply } = require("./whatsapp");
 const HOUR_MS = 60 * 60 * 1000;
 const WINDOW_MS = 24 * HOUR_MS;
 const MAX_AGE_MS = 48 * HOUR_MS;
@@ -64,13 +65,14 @@ function firstName(name) {
   return n && n.length <= 30 ? n : "";
 }
 
+// Düğmeli mesaj: bağlantı "⭐ Yorum yaz" düğmesi olarak görünür (gönderilemezse düz metne düşer)
 function reviewText(r) {
   const hi = firstName(r.name) ? `Merhaba ${firstName(r.name)}!` : "Merhaba!";
-  return (
+  const body =
     `${hi} Bugün ${r.business_name} olarak sizi ağırlamaktan mutluluk duyduk 🙏\n\n` +
-    `Deneyiminizi Google'da birkaç kelimeyle paylaşırsanız çok seviniriz:\n${r.review_url}\n\n` +
-    `Teşekkür ederiz, tekrar görüşmek üzere!`
-  );
+    `Deneyiminizi Google'da birkaç kelimeyle paylaşırsanız çok seviniriz. Aşağıdaki düğmeye dokunmanız yeterli.\n\n` +
+    `Teşekkür ederiz, tekrar görüşmek üzere!`;
+  return ctaReply(body, "⭐ Yorum yaz", r.review_url);
 }
 
 // Şablon parametreleri: {{1}} işletme adı, {{2}} hizmet, {{3}} Google yorum bağlantısı

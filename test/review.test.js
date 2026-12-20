@@ -47,8 +47,11 @@ test("bitişten 3 saat önce gönderilmez, sonra pencere içindeyse düz metin b
   assert.equal(s.sent.length, 1);
   assert.equal(s.sent[0].type, "text");
   assert.equal(s.sent[0].to, PHONE);
-  assert.match(s.sent[0].body, /Merhaba Ali!/);
-  assert.ok(s.sent[0].body.includes(URL_));
+  assert.match(s.sent[0].body.body, /Merhaba Ali!/);
+  assert.equal(s.sent[0].body.url, URL_);
+  assert.equal(s.sent[0].body.button, "⭐ Yorum yaz");
+  assert.ok(!s.sent[0].body.body.includes(URL_), "uzun bağlantı metinde görünmez, düğmede");
+  assert.ok(String(s.sent[0].body).includes(URL_), "düz metne düşerse bağlantı eklenir");
   await review.runReviewRequests(db, END + 4 * H, s, { template: "" });
   assert.equal(s.sent.length, 1, "ikinci kez gitmez");
 });
@@ -110,4 +113,16 @@ test("Google yorum bağlantısı doğrulaması", () => {
   }
   assert.match(bizinfo.validate({ review_url: "https://evil.com" }).error, /Google/);
   assert.equal(bizinfo.validate({ review_url: URL_ }).info.review_url, URL_);
+});
+
+test("WhatsApp düğmeli mesaj yükü", () => {
+  const { ctaPayload, ctaReply, isCta } = require("../src/whatsapp");
+  const r = ctaReply("Gövde", "⭐ Yorum yaz", URL_);
+  assert.ok(isCta(r));
+  assert.ok(!isCta("düz metin"));
+  const p = ctaPayload("905551112233", r);
+  assert.equal(p.type, "interactive");
+  assert.equal(p.interactive.type, "cta_url");
+  assert.equal(p.interactive.action.parameters.url, URL_);
+  assert.equal(p.interactive.action.parameters.display_text, "⭐ Yorum yaz");
 });

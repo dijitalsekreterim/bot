@@ -375,6 +375,10 @@ function hoursText(hours) {
 const httpsUrl = (u) => typeof u === "string" && /^https:\/\/[^\s]+$/i.test(u.trim());
 const filled = (v) => typeof v === "string" && v.trim() !== "";
 
+const REVIEW_BUTTON = "⭐ Yorum yaz";
+const REVIEW_BODY = "⭐ Bizi Google'da değerlendirir misiniz?\n\nAşağıdaki düğmeye dokunarak birkaç saniyede yıldız verip yorum yazabilirsiniz. Şimdiden teşekkür ederiz 🙏";
+const reviewUrlOf = (b) => (b && httpsUrl(b.review_url) ? b.review_url.trim() : "");
+
 function faqAnswer(kind, business, services) {
   const b = business || {};
   switch (kind) {
@@ -434,6 +438,9 @@ module.exports = {
   nearestSlots,
   hoursText,
   faqAnswer,
+  reviewUrlOf,
+  REVIEW_BODY,
+  REVIEW_BUTTON,
   httpsUrl,
   analyze,
 };

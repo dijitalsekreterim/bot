@@ -4,6 +4,7 @@
 const db_ = require("./db");
 const nlu = require("./nlu");
 const { freeSlotsForDay, availableDays } = require("./slots");
+const { ctaReply } = require("./whatsapp");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate, fmtDateShort } = require("./time");
 const notify = require("./notify");
 
@@ -126,10 +127,17 @@ function globalIntents(ctx, { allowBookingCues = false } = {}) {
 
 function faq(ctx) {
   const services = db_.getServices(ctx.db, ctx.business.id);
-  const parts = ctx.I.faq.map((kind) => nlu.faqAnswer(kind, ctx.business, services)).filter(Boolean);
   const hint = ctx.state === S.MENU || !ctx.state ? FAQ_HINT : "Kaldığımız yerden devam etmek için seçiminizi yazabilirsiniz.";
   if (ctx.state === S.MENU) ctx.save(S.MENU);
   else ctx.save(ctx.state, ctx.data); // akış bozulmasın, süre yenilensin
+  // Google yorum bağlantısı varsa uzun adres yerine "⭐ Yorum yaz" düğmesiyle gönderilir
+  const reviewUrl = nlu.reviewUrlOf(ctx.business);
+  const kinds = reviewUrl ? ctx.I.faq.filter((k) => k !== "review") : ctx.I.faq;
+  const parts = kinds.map((kind) => nlu.faqAnswer(kind, ctx.business, services)).filter(Boolean);
+  if (reviewUrl && kinds.length !== ctx.I.faq.length) {
+    const body = `${parts.length ? parts.join("\n\n") + "\n\n" : ""}${nlu.REVIEW_BODY}\n\n${hint}`;
+    return [ctaReply(body, nlu.REVIEW_BUTTON, reviewUrl)];
+  }
   return [`${parts.join("\n\n")}\n\n${hint}`];
 }
 
