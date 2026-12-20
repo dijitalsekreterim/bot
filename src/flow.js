@@ -3,6 +3,7 @@
 const db_ = require("./db");
 const { freeSlotsForDay, availableDays } = require("./slots");
 const { fmtTime, fmtDate, fmtDateShort } = require("./time");
+const notify = require("./notify");
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 const MAX_SLOTS_SHOWN = 20;
@@ -178,6 +179,7 @@ function onConfirm(ctx, t) {
     nowMs: ctx.nowMs,
   });
   if (!id) return showTimes(ctx, service, dayStart, "Üzgünüm, bu saat az önce doldu. ");
+  notify.emit(ctx.db, { type: "booked", businessId: ctx.business.id, appointmentId: id, source: "bot", nowMs: ctx.nowMs });
   ctx.save(S.MENU);
   return [
     `✅ Randevunuz oluşturuldu!\n\n` +
@@ -229,6 +231,7 @@ function onCancelConfirm(ctx, t) {
   }
   if (!(n === 1 || has(t, "evet"))) return ['İptal için "1", vazgeçmek için "2" yazın.'];
   const ok = db_.cancelAppointment(ctx.db, ctx.business.id, ctx.phone, ctx.data.id);
+  if (ok) notify.emit(ctx.db, { type: "cancelled", businessId: ctx.business.id, appointmentId: ctx.data.id, source: "bot", nowMs: ctx.nowMs });
   ctx.save(S.MENU);
   return [ok ? "❌ Randevunuz iptal edildi." : "Bu randevu bulunamadı ya da zaten iptal edilmiş."];
 }

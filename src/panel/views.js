@@ -94,6 +94,7 @@ const TABS = [
   ["yeni", "/panel/randevular/yeni", "+ Randevu ekle"],
   ["hizmetler", "/panel/hizmetler", "Hizmetler"],
   ["saatler", "/panel/saatler", "Çalışma saatleri"],
+  ["bildirimler", "/panel/bildirimler", "Bildirimler"],
   ["ayarlar", "/panel/ayarlar", "Ayarlar"],
 ];
 
@@ -311,6 +312,8 @@ module.exports = {
   esc,
   html,
   raw,
+  layout,
+  csrfField,
   GUNLER,
   DAY_ORDER,
   messagePage,

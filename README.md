@@ -17,6 +17,17 @@ Gizli bilgiler koda yazılmaz:
 
 Bot her dakika randevuları kontrol eder; randevudan 24 saat ve 2 saat önce müşteriye hatırlatma gönderir. WhatsApp kuralı gereği müşteri son 24 saatte yazdıysa düz mesaj, yazmadıysa onaylı şablon kullanılır. Son anda alınan randevulara gereksiz hatırlatma gitmez, iptal edilenlere hiç gitmez.
 
+- `OWNER_NOTIFY_TEMPLATE` (isteğe bağlı): İşletme sahibi bildirimleri için Meta'da onaylanmış şablonun adı (ör. `isletme_bildirimi`, Türkçe, 4 değişken: {{1}} müşteri, {{2}} tarih-saat, {{3}} hizmet, {{4}} "oluşturuldu"/"iptal edildi"; günlük özet şablonla gönderilmez). Girilmezse sahip son 24 saatte işletme numarasına yazmadıysa bildirim atlanır.
+- `BACKUP_DIR` (isteğe bağlı): Gece yedeklerinin klasörü. Varsayılan veritabanının yanındaki `backups` (`/app/data/backups`).
+
+## Sahip bildirimleri
+
+Panel → **Bildirimler** sayfasından işletme sahibi kendi numarasını girer. Müşteri bottan randevu aldığında ya da iptal ettiğinde işletme numarasından sahibe WhatsApp mesajı gider (ör. `📅 Yeni randevu: Ali · Saç kesimi · Yarın 14:00`). Panelden sahibin kendi yaptığı iptaller bildirilmez; elle eklenen randevular isteğe bağlıdır. İsteğe bağlı günlük özet her sabah 08:00'de günün randevularını gönderir (sunucu kapalıysa 11:59'a kadar telafi edilir, günde bir kez). Gönderim arka planda yapılır, bot cevabını bekletmez. Meta kuralı: sahip son 24 saatte işletme numarasına yazmadıysa düz mesaj gitmez; `OWNER_NOTIFY_TEMPLATE` varsa şablon kullanılır, yoksa atlanır ve kayda yazılır. Sayfada "Test bildirimi gönder" düğmesi vardır.
+
+## Gece yedeği
+
+Her gece 03:30'da (İstanbul) veritabanının tutarlı kopyası `VACUUM INTO` ile `/app/data/backups/bot-YYYY-MM-DD.db` dosyasına alınır; en yeni 14 yedek saklanır. Açılışta bugünün yedeği yoksa hemen bir yedek alınır. Yedekler aynı kalıcı depolamada durur; sunucu diski kaybına karşı ara sıra bilgisayarınıza indirin.
+
 ## Panel (işletme sahibi)
 
 İşletme sahibi telefonundan `https://api.dijitalsekreterim.com.tr/panel` adresine girerek randevularını ve ayarlarını yönetir. Bot ile aynı uygulama ve aynı veritabanı kullanılır; ek paket gerekmez.

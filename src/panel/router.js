@@ -5,6 +5,8 @@ const db_ = require("../db");
 const pdb = require("./db");
 const auth = require("./auth");
 const views = require("./views");
+const notifyPage = require("./notify-page");
+const notify = require("../notify");
 const { freeSlotsForDay } = require("../slots");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 
@@ -197,6 +199,7 @@ function createPanel(db, opts = {}) {
   const secure = !base.startsWith("http://"); // yerel denemede (http://localhost) Secure bayrağı konmaz
 
   pdb.migrate(db);
+  notify.migrate(db);
   const setupToken = pdb.issueSetupToken(db, now());
   if (setupToken) log(`Panel kurulum bağlantısı: ${base}/panel/kurulum?t=${setupToken}`);
 
@@ -276,6 +279,7 @@ function createPanel(db, opts = {}) {
       if (method === "GET") return r.send(200, views.cancelPage(ctx, { appt, canNotify: !!target }));
       if (!pdb.cancelByOwner(db, bid, appt.id)) return r.redirect("/panel/randevular?m=iptal_yok");
       log(`[${business.name}] Panelden iptal: randevu #${appt.id}`);
+      notify.emit(db, { type: "cancelled", businessId: bid, appointmentId: appt.id, source: "panel", nowMs: t });
       if (body.notify !== "1" || !target) return r.redirect("/panel/randevular?m=iptal");
       const name = appt.customer_name || appt.known_name;
       const text =
@@ -289,6 +293,8 @@ function createPanel(db, opts = {}) {
       }
       return r.redirect(`/panel/randevular?m=${ok ? "iptal_bildirildi" : "iptal_bildirilemedi"}`);
     }
+
+    if (path === "/panel/bildirimler" || path === "/panel/bildirimler/test") return notifyPage.handle(r, ctx, { db, path, method, body, url, t });
 
     if (path === "/panel/hizmetler" && method === "GET") {
       return r.send(200, views.servicesPage(ctx, { services: pdb.listServices(db, bid) }));
@@ -551,6 +557,7 @@ function createPanel(db, opts = {}) {
     if (ph.phone && !existingCustomer) db_.upsertCustomer(db, business.id, { key, phone: ph.phone, name: values.name }, t);
     if (!ph.phone) pdb.skipReminders(db, id, t);
     log(`[${business.name}] Panelden randevu eklendi: #${id}`);
+    notify.emit(db, { type: "booked", businessId: business.id, appointmentId: id, source: "manual", nowMs: t });
     return r.redirect("/panel/randevular?m=eklendi");
   }
 
