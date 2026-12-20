@@ -12,6 +12,8 @@ const db_ = require("./src/db");
 const { handleMessage } = require("./src/flow");
 const { log, validSignature, sendText, sendTemplate, extractMessages } = require("./src/whatsapp");
 const reminders = require("./src/reminders");
+const notify = require("./src/notify");
+const backup = require("./src/backup");
 const { createPanel, isPanelPath, requestUrl } = require("./src/panel/router");
 
 const PORT = process.env.PORT || 3000;
@@ -23,7 +25,18 @@ const DEMO_PHONE_NUMBER_ID = process.env.DEMO_PHONE_NUMBER_ID || "";
 
 const db = db_.openDb();
 reminders.migrate(db);
+notify.migrate(db);
 if (DEMO_PHONE_NUMBER_ID) db_.seedDemoBusiness(db, DEMO_PHONE_NUMBER_ID);
+// İşletme sahibine WhatsApp bildirimleri (yeni randevu, iptal, günlük özet)
+notify.configure({
+  log,
+  sender: WHATSAPP_TOKEN
+    ? {
+        text: (pnid, to, body) => sendText(WHATSAPP_TOKEN, pnid, to, body),
+        template: (pnid, to, name, lang, params) => sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params),
+      }
+    : null,
+});
 // İşletme sahibi paneli (/panel). Kullanıcı yoksa kayıtlara tek kullanımlık kurulum bağlantısı yazılır.
 const panel = createPanel(db, { log, sendText: WHATSAPP_TOKEN ? (pnid, to, body) => sendText(WHATSAPP_TOKEN, pnid, to, body) : null });
 
@@ -150,4 +163,6 @@ server.listen(PORT, () => {
   log(`Bot ${PORT} portunda çalışıyor`);
   checkToken();
   setInterval(reminderTick, 60 * 1000);
+  notify.startDailySummary(db); // her sabah 08:00 sahibe günün randevuları
+  backup.start(db, { log }); // her gece 03:30 veritabanı yedeği (en yeni 14)
 });
