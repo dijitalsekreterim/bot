@@ -17,37 +17,24 @@ Bu dosya, bu repoda çalışan yapay zeka kodlama ajanları (Claude Code ve gece
 4. **Mevcut güvenliği bozma.** Paneldeki CSRF, oturum, giriş deneme sınırı, çıktı kaçışlama ve işletme bazlı sorgu sınırları korunur; her yeni sorgu giriş yapan işletmeyle sınırlanır.
 5. **Yayın ve birleştirme insanda.** main'e doğrudan push yok, PR birleştirme yok, sunucuya/Coolify'a deploy yok. Ayrı dalda çalış, taslak PR aç.
 
-## 3. Kodlama ilkeleri
+## 3. Skill'ler (`.claude/skills/`)
 
-Kaynak: [forrestchang/andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills) (MIT lisanslı). Andrej Karpathy'nin yapay zekanın kod yazarken yaptığı hatalara dair gözlemlerinden çıkarılmış dört ilke; burada kendi cümlelerimizle ve bu projeye göre yazıldı.
+Bu repoda şu skill'ler kurulu. Her oturumda kullan:
 
-### 3.1 Kodlamadan önce düşün
-- Varsayımlarını açıkça yaz. Bir isteğin birden fazla anlamı varsa sessizce birini seçme.
-- Daha basit bir yol varsa söyle.
-- Gece gözetimsiz çalışıyorsan soru soracak kimse yok: en makul yorumu seç, varsayımlarını ve açık soruları PR açıklamasına "Kurucunun kontrol etmesi gerekenler" başlığıyla yaz.
+| Ne zaman | Skill |
+|---|---|
+| Oturum başından sonuna, her zaman açık | `caveman` (normal seviye), `ponytail` (full seviye) |
+| Kod yazarken, incelerken, düzenlerken | `karpathy-guidelines` |
+| Her yeni özellik ve hata düzeltmesinde, kod yazmadan önce | `test-driven-development` |
+| Hata, kırık test ya da beklenmeyen davranışta, düzeltme önermeden önce | `systematic-debugging` |
+| "Bitti / geçti / düzeldi" demeden, commit ve PR'dan önce | `verification-before-completion` |
 
-### 3.2 Önce sadelik
-- Sadece istenen işi yapan en az kod. İstenmemiş özellik, "ileride lazım olur" ayarı ya da tek kullanımlık soyutlama ekleme.
-- 200 satır yazdıysan ve 50 satırda olabiliyorsa yeniden yaz.
+Kaynaklar ve lisanslar: `.claude/skills/README.md`.
 
-### 3.3 Cerrahi değişiklik
-- Sadece işin gerektirdiği satırlara dokun. Yan taraftaki kodu, yorumları, biçimlendirmeyi "iyileştirme"; bozuk olmayanı yeniden düzenleme.
-- Mevcut kod stiline uy.
-- Senin değişikliğinin kullanılmaz bıraktığı import/değişken/fonksiyonları kaldır; önceden var olan ölü kodu silme, PR açıklamasında belirt.
-- Her değişen satır doğrudan istenen işe bağlanabilmeli.
+### Bu projeye özel ayarlar (skill'lerle çelişirse bunlar geçerli)
 
-### 3.4 Hedef odaklı çalış
-- İşi doğrulanabilir hedefe çevir: "doğrulama ekle" → önce hatalı girdiler için test yaz, sonra geçir; "hatayı düzelt" → önce hatayı yeniden üreten test yaz, sonra geçir.
-- Çok adımlı işlerde kısa plan yaz: her adımın yanında nasıl doğrulanacağı.
-- Bitirmeden önce `npm test` çalıştır; testler geçmeden işi bitmiş sayma.
-
-## 4. Az kod (YAGNI)
-
-Yeni kod yazmadan önce sırayla sor:
-
-1. Buna gerçekten gerek var mı? Varsayımsal bir ihtiyaçsa yazma, PR'da tek satırla belirt.
-2. Bu repoda zaten var mı? Varsa onu kullan.
-3. Node.js standart kütüphanesi ya da platform bunu yapıyor mu? Yapıyorsa onu kullan; yeni npm paketi ekleme.
-4. Ancak bunlardan sonra yeni kod yaz.
-
-Bu kural güvenlik, KVKK, hata yakalama ve test için **asla** gerekçe olamaz: bunlar her zaman yapılır.
+1. **Dil Türkçe.** `caveman` yazım tarzını kısaltır, dili değiştirmez. Commit mesajları, PR açıklamaları, koddaki yorumlar, README ve Google Sheets'e yazılanlar normal, tam cümleli Türkçe olur (caveman'in kendi kuralı da bunu ister). Caveman sadece ajanın sohbet içi kısa durum mesajları içindir.
+2. **Gece soru soracak kimse yok.** Skill'ler "insana sor" diyorsa ve gözetimsiz çalışıyorsan: en makul yorumu seç, varsayımlarını ve açık soruları PR açıklamasına "Kurucunun kontrol etmesi gerekenler" başlığıyla yaz. `systematic-debugging` 3 başarısız düzeltmeden sonra mimariyi sorgulamayı söylüyorsa dur, bulduklarını PR'a ya da Geliştirme Günlüğü'ne yaz, 4. denemeyi yapma.
+3. **Plan.** Çok adımlı işlerde koda başlamadan kısa bir plan yaz (her adımın yanında nasıl doğrulanacağı) ve PR açıklamasına koy. Onay bekleme; planı uygulayıp taslak PR aç.
+4. **Az kod, eksik güvenlik değil.** `ponytail` ve `karpathy-guidelines` gereksiz kodu keser; güvenlik, KVKK, girdi doğrulama, hata yakalama ve test bu yüzden **asla** atlanmaz. Yeni npm paketi ekleme; Node.js standart kütüphanesini kullan.
+5. **Test komutu:** `npm test`. Testler geçmeden işi bitmiş sayma.
