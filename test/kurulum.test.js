@@ -80,7 +80,7 @@ class Client {
   }
 }
 
-const SIGNUP = { business_name: "Usta Berber", sector: "berber", owner_name: "Mehmet Kaya", email: "mehmet@ornek.com", phone: "0555 000 00 02", password: PASSWORD, kvkk: "1", website: "" };
+const SIGNUP = { business_name: "Usta Berber", sector: "berber", owner_name: "Mehmet Kaya", email: "mehmet@ornek.com", phone: "0555 000 00 02", password: PASSWORD, sozlesmeler: "1", website: "" };
 async function signup(env, form = {}, ip = "20.0.0.1") {
   const c = env.client(ip);
   const r = await c.submit("/panel/kayit", "/panel/kayit", { ...SIGNUP, ...form });

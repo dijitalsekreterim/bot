@@ -20,6 +20,8 @@ const staffMod = require("../staff");
 const staffPage = require("./staff-page");
 const kurulum = require("../kurulum");
 const kurulumPage = require("./kurulum-page");
+const abonelik = require("../abonelik");
+const odeme = require("../odeme");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
@@ -252,8 +254,33 @@ function createPanel(db, opts = {}) {
       if (role !== "admin") return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/randevular", label: "Panele dön" }));
       return ext.adminRoute(r, ctx, { path, url, method, body, t });
     }
-    if (path === "/panel/abonelik" && method === "GET") return r.send(200, yv.subscriptionPage(ctx, { access }));
+    if (path === "/panel/abonelik" && method === "GET") {
+      const am = url.searchParams.get("m");
+      const st = abonelik.state(business, t);
+      const notice =
+        am === "abonelik_iptal" && st.pending ? `Aboneliğiniz iptal edildi. Hizmetiniz ${yv.longDate(st.effectiveMs)} tarihine kadar devam edecek.`
+        : am === "abonelik_geri" && !st.canceled ? "İptal geri alındı; aboneliğiniz devam ediyor." : null;
+      return r.send(200, yv.subscriptionPage(ctx, { access, nowMs: t, notice }));
+    }
     if (!access.ok && !ext.allowedWhenBlocked(path, method)) return r.redirect("/panel/abonelik");
+    // Abonelik iptali: onay adımı, dönem sonuna kadar erişim, yenileme kapalı; dönem bitmeden geri alınabilir
+    if (path === "/panel/abonelik/iptal") {
+      const st = abonelik.state(business, t);
+      if (st.canceled) return r.redirect("/panel/abonelik");
+      if (method === "GET") return r.send(200, yv.cancelConfirmPage(ctx, { effectiveMs: abonelik.periodEnd(business, t) }));
+      if (method !== "POST") return r.redirect("/panel/abonelik");
+      const at = abonelik.cancel(db, bid, t);
+      if (at == null) return r.redirect("/panel/abonelik");
+      await odeme.call("cancelRecurring", business, log); // TODO(PayTR): tekrarlayan ödemeyi durdur
+      log(`Abonelik iptal edildi: işletme #${bid}`);
+      return r.redirect("/panel/abonelik?m=abonelik_iptal");
+    }
+    if (path === "/panel/abonelik/iptal-geri-al" && method === "POST") {
+      if (!abonelik.undo(db, bid, t)) return r.redirect("/panel/abonelik");
+      await odeme.call("resumeRecurring", business, log); // TODO(PayTR): tekrarlayan ödemeyi yeniden başlat
+      log(`Abonelik iptali geri alındı: işletme #${bid}`);
+      return r.redirect("/panel/abonelik?m=abonelik_geri");
+    }
     ctx.access = access;
 
     // Kurulum sihirbazı ve diğer sayfalarda ince hatırlatma şeridi (yalnızca yeni kayıtlarda, bitene kadar)

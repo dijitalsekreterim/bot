@@ -108,6 +108,13 @@ Müşteri soru-cevap yerine WhatsApp içinde açılan tek bir formdan randevu al
 - **Anahtarlar:** İlk çalışmada veritabanı klasöründe (`/app/data`) `flows_private.pem` (600 izinli), `flows_public.pem` ve `flows_token.key` (600) üretilir. Repoya ve kayıtlara yazılmaz; kalıcı depolama silinirse yeniden üretilir ve form yeniden kurulmalıdır.
 - **Kurulum (yönetim paneli, yalnızca yönetici):** İşletme düzenleme sayfasında "WhatsApp formu" bölümü: WABA kimliğini kaydedin, "WhatsApp formunu kur" ile public key numaraya yüklenir (`/{PHONE_NUMBER_ID}/whatsapp_business_encryption`), form WABA altında oluşturulur ya da güncellenir ve uç nokta bağlanır; Meta'nın doğrulama hataları ekranda gösterilir. "Yayınla" geri alınamaz ve onay kutusu ister; yayınlanan form değiştirilemediği için sonraki kurulum yeni bir taslak oluşturur. Graph API çağrıları sunucudaki `WHATSAPP_TOKEN` ile yapılır.
 
+## Abonelik iptali ve hukuki onaylar
+
+- **Aboneliği iptal et** (Panel → Abonelik): onay sayfasında iptalin geçerli olacağı tarih gösterilir. İptal edilince hizmet ödenen (ya da deneme) döneminin sonuna kadar sürer, otomatik yenileme kapanır (`businesses.cancel_requested_ms`, `cancel_at_ms`, `auto_renew`). Dönem bitince panel görüntüleme moduna geçer, bot müşteriye işletmeyi aramasını söyler, hatırlatmalar beklemeye alınır. Dönem bitmeden "İptali geri al" ile her şey eski haline döner.
+- Dönem sonu: deneme süresindeyse deneme bitişi; yöneticinin işletme sayfasına girdiği "Ödenen dönemin bitişi" (`paid_until_ms`); o da yoksa kayıt tarihine göre aylık/yıllık dönemin sonu.
+- Online ödeme (PayTR) henüz yok. İptal ve geri alma `src/odeme.js` içindeki kancaları çağırır (`cancelRecurring`, `resumeRecurring`); PayTR'nin tekrarlayan ödeme entegrasyonu yapılınca bunlar doldurulacak.
+- **Kayıt onayları:** KVKK Aydınlatma Metni bir onay değil, bilgilendirmedir: formda bağlantı olarak gösterilir. Kullanım Koşulları + Mesafeli Satış Sözleşmesi + Ön Bilgilendirme Formu ayrı ve zorunlu bir kutuyla kabul edilir. Hangi metnin hangi sürümünün ne zaman gösterildiği/kabul edildiği `legal_acceptances` tablosunda saklanır (`src/legal.js`, `VERSIONS`). Ödeme adımı geldiğinde aynı kontrol (`legal.checkAcceptance`, `legal.acceptanceCheckbox`, `recordAcceptances(..., context: "odeme")`) kullanılacak.
+
 ## İşletmeyi silme (yalnızca yönetici)
 
 Yönetim → işletme → "Tehlikeli bölge" → **İşletmeyi sil**. Onay sayfasında işletmenin adı büyük-küçük harf dahil aynen yazılır (POST + CSRF).

@@ -10,6 +10,7 @@ const pdb = require("./db");
 const views = require("./views");
 const yv = require("./yonetim-views");
 const sil = require("../isletme-sil");
+const legal = require("../legal");
 const { localToMs, localParts } = require("../time");
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -53,6 +54,7 @@ function validateBusinessForm(db, body, { current = null, nowMs }) {
     trial_date: String(body.trial_date || "").trim().slice(0, 10),
     trial_time: String(body.trial_time || "").trim().slice(0, 5),
     phone_number_id: String(body.phone_number_id || "").replace(/\s+/g, "").slice(0, 31),
+    paid_until_date: String(body.paid_until_date || "").trim().slice(0, 10),
   };
   const fail = (error) => ({ values, error });
   if (!values.name || values.name.length > 80) return fail("İşletme adı 1–80 karakter olmalı.");
@@ -70,6 +72,15 @@ function validateBusinessForm(db, body, { current = null, nowMs }) {
     const time = values.trial_time || "23:59";
     if (!HHMM.test(time)) return fail("Deneme bitiş saati SS:DD biçiminde olmalı.");
     trialEndsMs = localToMs(d.y, d.mo, d.d, time);
+  }
+  let paidUntilMs = current ? current.paid_until_ms ?? null : null;
+  if (body.paid_until_date !== undefined) {
+    paidUntilMs = null;
+    if (values.paid_until_date) {
+      const d = parseDate(values.paid_until_date);
+      if (!d) return fail("Ödenen dönemin bitiş tarihi geçersiz.");
+      paidUntilMs = localToMs(d.y, d.mo, d.d, "23:59");
+    }
   }
   let pnid = values.phone_number_id;
   if (pnid) {
@@ -91,6 +102,7 @@ function validateBusinessForm(db, body, { current = null, nowMs }) {
       kurucu: values.kurucu,
       trial_ends_ms: trialEndsMs,
       phone_number_id: pnid,
+      paid_until_ms: paidUntilMs,
     },
   };
 }
@@ -106,6 +118,7 @@ function formValuesOf(b) {
     trial_date: b.trial_ends_ms != null ? yv.isoDate(b.trial_ends_ms) : "",
     trial_time: b.trial_ends_ms != null ? hhmmOf(b.trial_ends_ms) : "",
     phone_number_id: yon.isMetaNumberId(b.phone_number_id) ? b.phone_number_id : "",
+    paid_until_date: b.paid_until_ms != null ? yv.isoDate(b.paid_until_ms) : "",
   };
 }
 
@@ -164,7 +177,7 @@ function createYonetim(db, kit) {
       owner_name: clean(body.owner_name, 80),
       email: clean(body.email, 120).toLowerCase(),
       phone: clean(body.phone, 20),
-      kvkk: body.kvkk === "1",
+      sozlesmeler: body.sozlesmeler === "1",
     };
     const page = (status, error) => r.send(status, yv.signupPage({ csrf: pre, values, error }));
     const ip = auth.clientIp(req);
@@ -186,7 +199,8 @@ function createYonetim(db, kit) {
     if (ph.error || !ph.phone) return page(400, ph.error || "Cep telefonunuzu girin.");
     const pw = String(body.password || "");
     if (pw.length < auth.MIN_PASSWORD || pw.length > auth.MAX_PASSWORD) return page(400, "Şifre 10–200 karakter olmalı.");
-    if (!values.kvkk) return page(400, "Devam etmek için KVKK Aydınlatma Metni ve Kullanım Koşulları'nı onaylayın.");
+    const legalError = legal.checkAcceptance(body); // Aydınlatma bilgilendirme; sözleşmeler ayrı zorunlu kabul
+    if (legalError) return page(400, legalError);
     const dup = () => page(400, "Bu e-posta ile zaten bir hesap var. Giriş yapabilir ya da şifrenizi unuttuysanız bizimle iletişime geçebilirsiniz.");
     if (pdb.getUserByEmail(db, values.email)) return dup();
 
@@ -202,6 +216,7 @@ function createYonetim(db, kit) {
       }
       businessId = yon.createBusiness(db, { name: values.business_name, sector: values.sector, status: "deneme", trialEndsMs: t + yon.TRIAL_MS, nowMs: t });
       userId = yon.createOwner(db, { email: values.email, passwordHash: hash, businessId, name: values.owner_name, phone: ph.phone, kvkkMs: t, nowMs: t });
+      legal.recordAcceptances(db, { businessId, userId, context: "kayit", nowMs: t }); // hangi metnin hangi sürümü, ne zaman
       kurulum.markRequired(db, businessId); // yeni kayıt: kurulum sihirbazı açılır
       db.exec("COMMIT");
     } catch (e) {
@@ -374,6 +389,7 @@ function createYonetim(db, kit) {
       const v = validateBusinessForm(db, body, { current, nowMs: t });
       if (v.error) return r.send(400, yv.businessEditPage(ctx, { id: current.id, values: v.values, error: v.error, kurucuLeft: yon.kurucuLeft(db), users, flow: flowInfo(current), kurulum: kurulumInfo(current) }));
       yon.updateBusinessAdmin(db, current.id, v.business);
+      db.prepare("UPDATE businesses SET paid_until_ms = ? WHERE id = ?").run(v.business.paid_until_ms, current.id);
       log(`Yönetim: işletme #${current.id} güncellendi (durum ${v.business.status}, paket ${v.business.plan})`);
       return r.redirect(`/panel/yonetim/isletmeler/${current.id}?m=kaydedildi`);
     }

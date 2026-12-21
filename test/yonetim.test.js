@@ -94,7 +94,7 @@ const SIGNUP = {
   email: "ayse@ornek.com",
   phone: "0532 123 45 67",
   password: PASSWORD,
-  kvkk: "1",
+  sozlesmeler: "1", // sözleşmeler kabulü (Aydınlatma Metni ayrı, bilgilendirme)
   website: "",
 };
 const signup = async (c, form = {}) => c.submit("/panel/kayit", "/panel/kayit", { ...SIGNUP, ...form });
@@ -392,7 +392,7 @@ test("kayıt: işletme + sahip + sektöre göre hizmetler + 3 gün deneme; bot y
     const hp = await signup(env.client("20.0.0.3"), { email: "bot@ornek.com", website: "http://spam" });
     assert.equal(hp.status, 400);
     assert.ok(!pdb.getUserByEmail(env.db, "bot@ornek.com"));
-    for (const f of [{ kvkk: "" }, { sector: "kumarhane" }, { password: "kisa-sifre" .slice(0, 9) }, { phone: "123" }, { phone: "" }, { email: "gecersiz" }, { business_name: "" }, { owner_name: "A" }]) {
+    for (const f of [{ sozlesmeler: "" }, { sector: "kumarhane" }, { password: "kisa-sifre" .slice(0, 9) }, { phone: "123" }, { phone: "" }, { email: "gecersiz" }, { business_name: "" }, { owner_name: "A" }]) {
       const x = await signup(env.client("20.0.0.4"), { ...f, email: f.email || "yeni@ornek.com" });
       assert.equal(x.status, 400, JSON.stringify(f));
     }
@@ -400,7 +400,7 @@ test("kayıt: işletme + sahip + sektöre göre hizmetler + 3 gün deneme; bot y
     assert.equal(nocsrf.status, 403);
     assert.equal(count(env, "SELECT COUNT(*) AS n FROM businesses"), n);
     // çıktılar kaçışlanır
-    const esc = await signup(env.client("20.0.0.6"), { business_name: "<b>x</b>", kvkk: "" });
+    const esc = await signup(env.client("20.0.0.6"), { business_name: "<b>x</b>", sozlesmeler: "" });
     assert.doesNotMatch(esc.text, /<b>x<\/b>/);
   } finally {
     await env.close();
