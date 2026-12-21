@@ -175,13 +175,29 @@ function questionFor(db, business) {
 const pad = (n) => String(n).padStart(2, "0");
 const isoOf = (p) => `${p.year}-${pad(p.month)}-${pad(p.day)}`;
 
+// İki aralık listesinin kesişimi ("SS:DD" metinleri sıralı karşılaştırılabilir; gece yarısı "24:00")
+function intersectRanges(a, b) {
+  const out = [];
+  for (const [o1, c1] of a || []) {
+    for (const [o2, c2] of b || []) {
+      const o = o1 > o2 ? o1 : o2;
+      const c = c1 < c2 ? c1 : c2;
+      if (o < c) out.push([o, c]);
+    }
+  }
+  return out.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+}
+
 // Personelin o günkü çalışma aralıkları ([["09:00","18:00"], ...]). İzinliyse boş.
+// Personelin kendi saatleri işletmenin o günkü saatleriyle kırpılır: personel işletme kapalıyken çalışamaz
+// (eski kayıtlar ya da sonradan daralan işletme saatleri müşteriye kapalı saat önermesin).
 function staffRangesForDay(staff, business, dayStartMs) {
   const p = localParts(dayStartMs + 12 * 60 * 60 * 1000);
   if ((staff.offWeekdays || []).includes(p.weekday)) return [];
   if ((staff.offDates || []).includes(isoOf(p))) return [];
-  const hours = staff.hours || business.hours || {};
-  return hours[String(p.weekday)] || [];
+  const businessRanges = (business.hours || {})[String(p.weekday)] || [];
+  if (!staff.hours) return businessRanges;
+  return intersectRanges(staff.hours[String(p.weekday)] || [], businessRanges);
 }
 
 // Randevu [startMs, endMs) personelin çalışma saatleri içinde mi.
@@ -214,4 +230,5 @@ module.exports = {
   setStaffActive,
   staffRangesForDay,
   staffWorksAt,
+  intersectRanges,
 };

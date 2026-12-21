@@ -30,7 +30,26 @@ function migrate(db) {
   for (const [name, def] of [["waba_id", "TEXT"], ["flow_id", "TEXT"], ["flow_status", "TEXT"], ["flow_updated_ms", "INTEGER"]]) {
     if (!have.has(name)) db.exec(`ALTER TABLE businesses ADD COLUMN ${name} ${def}`);
   }
+  migrateConfirmations(db);
 }
+
+// Onaylanan form istekleri: aynı onay tekrar gelirse (Meta yeniden denemesi, çift dokunma, sunucu yeniden başlaması)
+// ikinci randevu açılmasın. flow_token düz saklanmaz (sha256 özeti); kayıtlar 24 saat geçerlidir.
+const CONFIRM_TTL_MS = 24 * 3600 * 1000;
+function migrateConfirmations(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS flow_confirmations (
+      token_hash TEXT NOT NULL,
+      sel_key TEXT NOT NULL,
+      business_id INTEGER NOT NULL,
+      appointment_id INTEGER NOT NULL,
+      created_ms INTEGER NOT NULL,
+      PRIMARY KEY (token_hash, sel_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_flow_conf_created ON flow_confirmations(created_ms);
+  `);
+}
+const tokenHash = (token) => crypto.createHash("sha256").update(String(token)).digest("hex");
 const setFlow = (db, businessId, { flowId, status, nowMs }) =>
   db.prepare("UPDATE businesses SET flow_id = ?, flow_status = ?, flow_updated_ms = ? WHERE id = ?").run(flowId, status, nowMs, businessId);
 const setWaba = (db, businessId, wabaId) => db.prepare("UPDATE businesses SET waba_id = ? WHERE id = ?").run(wabaId || null, businessId);
@@ -444,15 +463,21 @@ function createEndpoint(opts) {
     if (lastSel.size > 5000) lastSel.delete(lastSel.keys().next().value);
     lastSel.set(token, { sel, t: now() });
   };
-  // Onaylanan randevular (token + seçim başına, 1 saat): tekrar gelen onay isteği yeni randevu açmasın
-  const confirmedMap = new Map();
-  const markConfirmed = (token, k, id) => {
-    if (confirmedMap.size > 5000) confirmedMap.delete(confirmedMap.keys().next().value);
-    confirmedMap.set(`${token}|${k}`, { id, t: now() });
+  // Onaylanan randevular (token + seçim başına, 24 saat, veritabanında): tekrar gelen onay isteği yeni randevu açmasın
+  migrateConfirmations(opts.db);
+  const markConfirmed = (token, k, id, businessId) => {
+    const t = now();
+    opts.db.prepare("DELETE FROM flow_confirmations WHERE created_ms < ?").run(t - CONFIRM_TTL_MS);
+    opts.db
+      .prepare(
+        `INSERT INTO flow_confirmations (token_hash, sel_key, business_id, appointment_id, created_ms) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (token_hash, sel_key) DO UPDATE SET appointment_id = excluded.appointment_id, business_id = excluded.business_id, created_ms = excluded.created_ms`
+      )
+      .run(tokenHash(token), k, businessId, id, t);
   };
   const confirmedId = (token, k) => {
-    const v = confirmedMap.get(`${token}|${k}`);
-    return v && now() - v.t < 3600 * 1000 ? v.id : null;
+    const v = opts.db.prepare("SELECT appointment_id, created_ms FROM flow_confirmations WHERE token_hash = ? AND sel_key = ?").get(tokenHash(token), k);
+    return v && now() - v.created_ms < CONFIRM_TTL_MS ? v.appointment_id : null;
   };
   const recall = (token) => {
     const v = lastSel.get(token);
@@ -497,7 +522,7 @@ function createEndpoint(opts) {
         lastSel: recall(payload.flow_token),
         remember: (sel) => remember(payload.flow_token, sel),
         confirmed: (k) => confirmedId(payload.flow_token, k),
-        markConfirmed: (k, id) => markConfirmed(payload.flow_token, k, id),
+        markConfirmed: (k, id) => markConfirmed(payload.flow_token, k, id, business.id),
       };
       // Askıdaki / denemesi biten işletme: form açılır ama randevu alınmaz
       if (opts.isBlocked && opts.isBlocked(business, ctx.nowMs)) {

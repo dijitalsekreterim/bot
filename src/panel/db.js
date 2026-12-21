@@ -146,8 +146,9 @@ const countConfirmed = (db, businessId, fromMs, toMs, staffId = null) =>
     : db
         .prepare("SELECT COUNT(*) AS n FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms >= ? AND start_ms < ?")
         .get(businessId, fromMs, toMs).n;
-const cancelByOwner = (db, businessId, id) =>
-  db.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ? AND business_id = ? AND status = 'confirmed'").run(id, businessId)
+// Başlama saati geçmiş randevu iptal edilemez (koşul aynı sorguda)
+const cancelByOwner = (db, businessId, id, nowMs) =>
+  db.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ? AND business_id = ? AND status = 'confirmed' AND start_ms > ?").run(id, businessId, nowMs)
     .changes > 0;
 const findCustomerKeyByPhone = (db, businessId, phone) => {
   const r = db.prepare("SELECT customer_key FROM customers WHERE business_id = ? AND phone = ? ORDER BY updated_ms DESC LIMIT 1").get(businessId, phone);

@@ -99,8 +99,9 @@ test("kurulum bağlantısı hesap açar ve tekrar kullanılamaz", async () => {
   try {
     const token = env.panel.setupToken;
     assert.match(token, /^[0-9a-f]{48}$/);
-    assert.equal(env.logs.filter((l) => l.startsWith("Panel kurulum bağlantısı:")).length, 1);
-    assert.ok(env.logs.includes(`Panel kurulum bağlantısı: https://ornek.test/panel/kurulum?t=${token}`));
+    // KVKK/güvenlik: bağlantının anahtarı kayda yazılmaz, yalnızca oluşturulduğu yazılır
+    assert.equal(env.logs.filter((l) => l.startsWith("Panel kurulum bağlantısı oluşturuldu")).length, 1);
+    assert.ok(!env.logs.join("\n").includes(token));
     // veritabanında düz token yok, sadece özeti var
     const row = env.db.prepare("SELECT token_hash FROM panel_setup_tokens").get();
     assert.notEqual(row.token_hash, token);

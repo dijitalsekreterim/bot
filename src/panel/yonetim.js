@@ -168,12 +168,12 @@ function createYonetim(db, kit) {
     const page = (status, error) => r.send(status, yv.signupPage({ csrf: pre, values, error }));
     const ip = auth.clientIp(req);
     if (signupLimiter.blocked(ip, t) || signupAttempts.blocked(ip, t)) {
-      log(`Kayıt sınırlandı, IP ${ip}`);
+      log(`Kayıt sınırlandı, IP ${auth.maskIp(ip)}`);
       return page(429, "Çok fazla kayıt denemesi. Lütfen bir saat sonra tekrar deneyin.");
     }
     signupAttempts.fail(ip, t);
     if (String(body.website || "") !== "") {
-      log(`Kayıt reddedildi (bot tuzağı), IP ${ip}`);
+      log(`Kayıt reddedildi (bot tuzağı), IP ${auth.maskIp(ip)}`);
       return page(400, "Kayıt tamamlanamadı. Lütfen tekrar deneyin.");
     }
     if (!values.business_name || values.business_name.length > 80) return page(400, "İşletme adı 1–80 karakter olmalı.");

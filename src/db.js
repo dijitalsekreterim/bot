@@ -185,12 +185,14 @@ function bookAppointment(db, { businessId, serviceId, phone, name, startMs, endM
   }
 }
 
-function cancelAppointment(db, businessId, phone, appointmentId) {
+// Başlama saati geçmiş (ya da tam şu an başlayan) randevu iptal edilemez: nowMs verilirse koşul aynı sorguda kontrol edilir.
+function cancelAppointment(db, businessId, phone, appointmentId, nowMs = null) {
   const r = db
     .prepare(
-      "UPDATE appointments SET status = 'cancelled' WHERE id = ? AND business_id = ? AND customer_phone = ? AND status = 'confirmed'"
+      `UPDATE appointments SET status = 'cancelled' WHERE id = ? AND business_id = ? AND customer_phone = ? AND status = 'confirmed'
+       ${nowMs != null ? "AND start_ms > ?" : ""}`
     )
-    .run(appointmentId, businessId, phone);
+    .run(...[appointmentId, businessId, phone, ...(nowMs != null ? [nowMs] : [])]);
   return r.changes > 0;
 }
 

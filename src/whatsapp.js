@@ -120,6 +120,23 @@ async function sendText(token, phoneNumberId, to, text) {
   return postMessage(token, phoneNumberId, textPayload(to, String(text)));
 }
 
+// Meta hata gövdesinden yalnızca kod ve mesaj (KVKK: gövdenin geri kalanı, ayrıntılar ve izleme kimliği kayda yazılmaz).
+// Mesajda olası uzun rakam dizileri (telefon) maskelenir.
+function metaErrorSummary(status, bodyText) {
+  let err = null;
+  try { err = JSON.parse(String(bodyText || "")).error || null; } catch { err = null; }
+  if (!err || typeof err !== "object") return `HTTP ${status}`;
+  const msg = String(err.message || "").replace(/\+?\d[\d\s-]{8,}\d/g, "***").slice(0, 200);
+  return `HTTP ${status} · kod ${err.code != null ? err.code : "?"}${msg ? ` · ${msg}` : ""}`;
+}
+
+// Gelen mesaj kaydı (KVKK): mesaj metni yazılmaz; yalnızca tür, metin uzunluğu ve maskeli gönderen
+function inboundLogLine(m) {
+  const { maskPhone } = require("./notify");
+  const len = m.text ? Array.from(String(m.text)).length : 0;
+  return `tür ${m.type || "?"}, ${len} karakter, gönderen ${maskPhone(m.from)}`;
+}
+
 async function postMessage(token, phoneNumberId, payload) {
   const url = `https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`;
   try {
@@ -129,7 +146,7 @@ async function postMessage(token, phoneNumberId, payload) {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000),
     });
-    if (!r.ok) log("Mesaj gönderilemedi:", r.status, await r.text());
+    if (!r.ok) log("Mesaj gönderilemedi:", metaErrorSummary(r.status, await r.text()));
     return r.ok;
   } catch (e) {
     log("Mesaj gönderilemedi (bağlantı):", e.message);
@@ -178,4 +195,4 @@ function extractMessages(payload) {
   return out;
 }
 
-module.exports = { log, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload, ctaPayload, ctaReply, isCta, interactivePayload, flowPayload, postMessage, GRAPH_VERSION };
+module.exports = { log, metaErrorSummary, inboundLogLine, validSignature, sendText, sendTemplate, extractMessages, textPayload, templatePayload, ctaPayload, ctaReply, isCta, interactivePayload, flowPayload, postMessage, GRAPH_VERSION };

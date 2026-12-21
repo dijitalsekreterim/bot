@@ -102,4 +102,21 @@ function clientIp(req, hops = Number(process.env.PANEL_PROXY_HOPS) || 1) {
   return ip || (req.socket && req.socket.remoteAddress) || "?";
 }
 
-module.exports = { hashPassword, verifyPassword, safeEqual, parseCookies, cookie, createLimiter, clientIp, MIN_PASSWORD, MAX_PASSWORD };
+// Kayıtlar için kısaltılmış IP (KVKK): IPv4 ilk 3 bölüm + ".x", IPv6 ilk 3 grup + ":x"
+function maskIp(ip) {
+  let s = String(ip || "").trim();
+  if (!s || s === "?") return "bilinmiyor";
+  const v4 = /^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/i.exec(s);
+  if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.x`;
+  if (s.includes(":")) {
+    s = s.replace(/%.*$/, "");
+    const [head, tail = ""] = s.split("::");
+    const h = head ? head.split(":") : [];
+    const t = tail ? tail.split(":") : [];
+    const groups = s.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+    return `${groups.slice(0, 3).map((g) => g.toLowerCase().replace(/^0+(?=.)/, "")).join(":")}:x`;
+  }
+  return "bilinmiyor";
+}
+
+module.exports = { maskIp, hashPassword, verifyPassword, safeEqual, parseCookies, cookie, createLimiter, clientIp, MIN_PASSWORD, MAX_PASSWORD };

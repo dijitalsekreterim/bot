@@ -46,10 +46,10 @@ Her gece 03:30'da (İstanbul) veritabanının tutarlı kopyası `VACUUM INTO` il
 
 İşletme sahibi telefonundan `https://api.dijitalsekreterim.com.tr/panel` adresine girerek randevularını ve ayarlarını yönetir. Bot ile aynı uygulama ve aynı veritabanı kullanılır; ek paket gerekmez.
 
-**İlk kurulum:** Panelde hiç kullanıcı yoksa uygulama açılırken kayıtlara (Coolify → Logs) tek satır yazar:
+**İlk kurulum:** Panelde hiç kullanıcı yoksa uygulama açılırken kayıtlara (Coolify → Logs) "Panel kurulum bağlantısı oluşturuldu" yazar. Bağlantının kendisi güvenlik için kayda yazılmaz; veritabanı klasöründeki 600 izinli dosyaya konur. Coolify → bot uygulaması → Terminal'de okuyun:
 
 ```
-Panel kurulum bağlantısı: https://api.dijitalsekreterim.com.tr/panel/kurulum?t=...
+cat /app/data/panel-kurulum-baglantisi.txt
 ```
 
 Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işletmeyi seçin. Bağlantı tek kullanımlıktır ve 24 saat geçerlidir; kullanılınca silinir. Süresi dolarsa uygulamayı yeniden başlatın, hâlâ kullanıcı yoksa yeni bağlantı yazılır. Kullanıcı oluştuktan sonra bağlantı üretilmez. Veritabanında bağlantının ve oturumların sadece özetleri (sha256) saklanır.

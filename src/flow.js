@@ -1026,10 +1026,16 @@ function onCancelConfirm(ctx) {
     return ['Emin olamadım 🙂 Randevuyu iptal etmek için "1" ya da "evet", vazgeçmek için "2" ya da "hayır" yazın.'];
   }
   if (yn === "yes") {
-    const ok = db_.cancelAppointment(ctx.db, ctx.business.id, ctx.phone, ctx.data.id);
+    const ok = db_.cancelAppointment(ctx.db, ctx.business.id, ctx.phone, ctx.data.id, ctx.nowMs);
     if (ok) notify.emit(ctx.db, { type: "cancelled", businessId: ctx.business.id, appointmentId: ctx.data.id, source: "bot", nowMs: ctx.nowMs });
     ctx.save(S.MENU);
-    return [ok ? "❌ Randevunuz iptal edildi." : "Bu randevu bulunamadı ya da zaten iptal edilmiş."];
+    if (ok) return ["❌ Randevunuz iptal edildi."];
+    // Onay beklerken randevunun saati geldiyse iptal edilmez
+    const a = ctx.db.prepare("SELECT status, start_ms FROM appointments WHERE id = ? AND business_id = ? AND customer_phone = ?").get(ctx.data.id, ctx.business.id, ctx.phone);
+    if (a && a.status === "confirmed" && a.start_ms <= ctx.nowMs) {
+      return ["Bu randevunun saati geçtiği için artık iptal edilemiyor. Bir sorun varsa lütfen işletmeyi arayın."];
+    }
+    return ["Bu randevu bulunamadı ya da zaten iptal edilmiş."];
   }
   if (!ctx.I.cancel) {
     const r = globalIntents(ctx);

@@ -185,7 +185,7 @@ function statusBadge(a, nowMs) {
 }
 
 function apptItem(a, nowMs) {
-  const canCancel = a.status === "confirmed" && a.end_ms > nowMs;
+  const canCancel = a.status === "confirmed" && a.start_ms > nowMs;
   return html`<li class="appt${raw(a.status === "cancelled" ? " off" : "")}">
 <div class="t">${fmtTime(a.start_ms)}<small>${fmtTime(a.end_ms)}</small></div>
 <div class="i"><div><b>${a.service_name}</b>${a.staff_name ? html` · ${a.staff_name}` : ""}</div><div>${a.customer_name || a.known_name || "İsimsiz müşteri"}</div><div class="muted">${phoneLabel(a)}</div></div>
@@ -211,7 +211,7 @@ ${groups.length
 
 // Randevu ayrıntısı (takvimde kutuya dokununca); iptal edilebiliyorsa mevcut iptal ekranına bağlantı
 function detailPage(ctx, { appt, nowMs }) {
-  const canCancel = appt.status === "confirmed" && appt.end_ms > nowMs;
+  const canCancel = appt.status === "confirmed" && appt.start_ms > nowMs;
   const body = html`<h1>Randevu</h1>
 <div class="card"><p><b>${appt.service_name}</b>${appt.staff_name ? html` · ${appt.staff_name}` : ""} ${statusBadge(appt, nowMs)}<br>${fmtDate(appt.start_ms)}, ${fmtTime(appt.start_ms)}–${fmtTime(appt.end_ms)}<br>
 ${appt.customer_name || appt.known_name || "İsimsiz müşteri"} · <span class="muted">${phoneLabel(appt)}</span></p>
