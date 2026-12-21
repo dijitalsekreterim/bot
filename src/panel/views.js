@@ -1,6 +1,7 @@
 // Panel sayfaları: sunucuda üretilen HTML. Tüm değişkenler `html` etiketiyle otomatik kaçışlanır;
 // kaçışsız ekleme yalnızca raw() ile, sadece kendi ürettiğimiz HTML için yapılır.
 const { fmtTime, fmtDate } = require("../time");
+const takvi = require("../takvi");
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
@@ -112,15 +113,53 @@ function flashBox(flash) {
 
 const csrfField = (csrf) => html`<input type="hidden" name="csrf" value="${csrf}">`;
 
+// ---- Takvi (maskot) parçaları
+const TAKVI_HEAD = raw('<link rel="stylesheet" href="/panel/static/takvi.css">');
+const takviSvg = (opts) => raw(takvi.svg(opts));
+
+// Boş sayfalarda Takvi doğru düğmeyi gösterir (düğme hemen altta durur)
+const takviEmpty = (text, pose = "point-down") => html`<div class="tk-empty">${takviSvg({ pose, hands: true, size: 64 })}<p>${text}</p></div>`;
+
+// Adım bitince bir kez gösterilen kutlama (ekran okuyucuya duyurulur)
+const takviCheer = (cheer) =>
+  cheer ? html`<div class="tk-yay" role="status">${takviSvg({ pose: cheer.pose, hands: true, size: 56 })}<p>${cheer.text}</p></div>` : "";
+
+// Panel ana sayfasındaki "Kurulum %X" kartı; tüm zorunlu adımlar bitince hiç gösterilmez
+function setupCard(cl) {
+  if (!cl || cl.complete) return "";
+  const open = cl.items.filter((i) => !i.done);
+  const first = open.find((i) => !i.optional) || open[0];
+  return html`<section class="tk-card" aria-labelledby="tk-card-h">${takviSvg({ pose: "point-right", hands: true, size: 64 })}<div style="flex:1;min-width:0">
+<h2 id="tk-card-h">Kurulum %${cl.percent}</h2>
+<div class="tk-bar" role="progressbar" aria-label="Kurulum ilerlemesi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${cl.percent}"><i style="width:${cl.percent}%"></i></div>
+<ul>${open.map((i) => html`<li><a href="${i.href}">${i.title}</a></li>`)}</ul>
+${first ? html`<a class="btn sm" href="${first.href}?rehber=${first.step + 1}">Rehberle devam et</a>` : ""}</div></section>`;
+}
+
+// Sağ alt köşedeki "Takvi'ye sor" kutusu: JavaScript'siz açılır (details), sayfaya özel sabit ipuçları
+function takviHelp(ctx) {
+  const r = ctx.rehber;
+  return html`<details class="tk-help"><summary>${takviSvg({ pose: "smile", size: 36 })}<span>${takvi.NAME + "'ye sor"}</span></summary>
+<div class="tk-tips">${r.tips.map((t) => html`<p>${t}</p>`)}
+<form method="post" action="/panel/rehber" data-takvi-restart>${csrfField(ctx.csrf)}<input type="hidden" name="islem" value="sifirla"><input type="hidden" name="geri" value="${r.path}"><button class="btn ghost sm" type="submit">Rehberi tekrar başlat</button></form></div></details>`;
+}
+
+// Tur yapılandırması (veri olarak), maskot şablonu ve betik
+const takviTour = (r) =>
+  html`<div id="takvi-rehber" hidden data-config="${JSON.stringify(r.config)}"></div><template id="takvi-svg">${takviSvg({ pose: "wave", hands: true, size: 88 })}</template><script src="/panel/static/rehber.js" defer></script>`;
+
 // Giriş yapmış kullanıcı sayfası
 function layout(ctx, title, body) {
+  const r = ctx.rehber;
   return doc(
     title,
     html`<header class="top"><a class="brand" href="/panel/randevular">dijital<span>sekreterim</span></a>
 <span class="biz">${ctx.business.name}</span>
 <form method="post" action="/panel/cikis">${csrfField(ctx.csrf)}<button class="linkbtn" type="submit">Çıkış</button></form></header>
 <nav class="tabs">${[...TABS, ...(ctx.extraTabs || [])].map(([k, href, label]) => html`<a href="${href}"${raw(k === ctx.active ? ' class="on"' : "")}>${label}</a>`)}</nav>
-<main>${ctx.banner || ""}${flashBox(ctx.flash)}${body}</main>`
+<main>${ctx.banner || ""}${flashBox(ctx.flash)}${r ? takviCheer(r.cheer) : ""}${r && ctx.showSetupCard ? setupCard(r.checklist) : ""}${body}</main>
+${r ? [takviHelp({ ...ctx, rehber: { ...r, tips: r.tipsFor(ctx.active) } }), takviTour(r)] : ""}`,
+    r ? TAKVI_HEAD : ""
   );
 }
 
@@ -204,7 +243,9 @@ ${staff.length
   : ""}
 ${groups.length
   ? groups.map((g) => html`<h2>${g.label}</h2><ul class="list">${g.items.map((a) => apptItem(a, nowMs))}</ul>`)
-  : html`<div class="card empty">${filter === "gecmis" ? "Son 30 günde randevu yok." : "Bu aralıkta randevu yok."}</div>`}
+  : filter === "gecmis"
+    ? html`<div class="card empty">Son 30 günde randevu yok.</div>`
+    : takviEmpty("Bu aralıkta randevu yok. Telefonla ya da yüz yüze aldığınız randevuyu aşağıdaki düğmeyle ekleyebilirsiniz.")}
 <div class="actions"><a class="btn accent" href="/panel/randevular/yeni">+ Randevu ekle</a></div>`;
   return layout({ ...ctx, active: "randevular" }, "Randevular", body);
 }
@@ -284,9 +325,9 @@ ${services.length
 <div class="row" style="flex:0 0 auto"><a class="btn ghost sm" href="/panel/hizmetler/${s.id}">Düzenle</a>
 <form method="post" action="/panel/hizmetler/${s.id}/durum">${csrfField(ctx.csrf)}<input type="hidden" name="active" value="${s.active ? "0" : "1"}"><button class="btn sm${raw(s.active ? " ghost" : "")}" type="submit">${s.active ? "Pasif yap" : "Aktif yap"}</button></form></div></li>`
     )}</ul>`
-  : html`<div class="card empty">Henüz hizmet yok.</div>`}
+  : takviEmpty("Henüz hizmet yok. Aşağıdaki düğmeyle ilk hizmetinizi ekleyin; bot müşterilere bu listeyi gösterir.")}
 <p class="muted">Pasif hizmetler botta görünmez; eski randevular korunur.</p>
-<div class="actions"><a class="btn accent" href="/panel/hizmetler/yeni">+ Hizmet ekle</a></div>`;
+<div class="actions"><a class="btn accent" href="/panel/hizmetler/yeni" data-takvi="hizmet-ekle">+ Hizmet ekle</a></div>`;
   return layout({ ...ctx, active: "hizmetler" }, "Hizmetler", body);
 }
 
@@ -375,6 +416,9 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}
 }
 
 module.exports = {
+  takviSvg,
+  takviEmpty,
+  TAKVI_HEAD,
   esc,
   html,
   raw,

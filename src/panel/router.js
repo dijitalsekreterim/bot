@@ -22,6 +22,8 @@ const kurulum = require("../kurulum");
 const kurulumPage = require("./kurulum-page");
 const abonelik = require("../abonelik");
 const odeme = require("../odeme");
+const rehber = require("../rehber");
+const takvi = require("../takvi");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
@@ -33,6 +35,12 @@ const SESSION_COOKIE = "ds_panel";
 const PRE_COOKIE = "ds_panel_pre"; // giriş formu için CSRF (oturum açılmadan önce)
 const KURULUM_HIDE_COOKIE = "ds_kurulum_gizle"; // kurulum hatırlatması bu tarayıcı oturumunda kapatıldı
 const SAFE_RETURN = /^\/panel(\/[a-z0-9-]+){0,4}$/;
+
+// Panelden sunulan durağan dosyalar (Takvi stili ve rehber betiği); CSP gereği betik ayrı dosyada
+const STATIC = {
+  "/panel/static/takvi.css": { type: "text/css; charset=utf-8", body: takvi.CSS },
+  "/panel/static/rehber.js": { type: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(__dirname, "static", "rehber.js"), "utf8") },
+};
 
 const SECURITY_HEADERS = {
   "Content-Security-Policy":
@@ -157,6 +165,7 @@ function createPanel(db, opts = {}) {
   yon.migrate(db); // roller, işletme durumu/paketi, davet ve şifre bağlantıları
   flows.migrate(db); // WhatsApp formu (Flow) alanları
   kurulum.migrate(db); // kurulum sihirbazı alanları
+  rehber.migrate(db); // Takvi kurulum rehberi: kullanıcı başına tur durumu
   const setupToken = pdb.issueSetupToken(db, now());
   // Kurulum bağlantısı kayda yazılmaz (anahtar içerir): yalnızca oluşturulduğu yazılır, bağlantı veritabanı
   // klasöründe 600 izinli bir dosyaya konur (Coolify → Terminal: cat /app/data/panel-kurulum-baglantisi.txt).
@@ -231,6 +240,11 @@ function createPanel(db, opts = {}) {
       return setup(req, r, { url, method, body, t });
     }
     if (path === "/panel/giris") return login(req, r, { url, method, body, cookies, t });
+    if (path.startsWith("/panel/static/") && method === "GET") {
+      const file = STATIC[path];
+      if (!file) return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı."));
+      return r.send(200, file.body, { "Content-Type": file.type, "Cache-Control": "public, max-age=3600" });
+    }
     if (await ext.publicRoute(req, r, { path, url, method, body, cookies, t })) return;
 
     // ---- Oturum kontrolü
@@ -294,6 +308,30 @@ function createPanel(db, opts = {}) {
     }
     if (cookies[KURULUM_HIDE_COOKIE] !== "1" && kurulum.needsWizard(db, business)) {
       ctx.banner = [ctx.banner, kurulumPage.banner(ctx, kurulum.status(db, business), SAFE_RETURN.test(path) ? path : "/panel/randevular")];
+    }
+
+    // Takvi kurulum rehberi: tur durumu kullanıcı başına; adım bitince bir kez kutlama (yalnızca sayfa açılışında)
+    if (path === "/panel/rehber" && method === "POST") {
+      const done = rehber.applyAction(db, session.user_id, bid, body.islem, body.adim, t);
+      if (!done) return r.send(400, views.messagePage("Hata", "Geçersiz işlem.", { href: "/panel/randevular", label: "Panele dön" }));
+      if (req.headers["x-takvi"] === "1") return r.send(204, "");
+      const back = String(body.geri || "");
+      const to = SAFE_RETURN.test(back) && !back.startsWith("/panel/kurulum") && back !== "/panel/rehber" ? back : "/panel/randevular";
+      return r.redirect(body.islem === "sifirla" ? `${to}?rehber=1` : to);
+    }
+    if (method === "GET") {
+      // Kendiliğinden açılan tur, kurulum kartı ve kutlamalar yalnızca kendi kaydolan (sihirbazlı) işletmelerde;
+      // eski işletmeler bugünkü gibi kalır, yalnızca "Takvi'ye sor" ve boş sayfa ipuçlarını görür.
+      const isNew = business.kurulum_gerekli === 1;
+      const cl = rehber.checklist(db, business);
+      const state = rehber.ensure(db, session.user_id, bid, cl, t);
+      ctx.rehber = {
+        checklist: isNew ? cl : null,
+        cheer: isNew ? rehber.celebrate(db, session.user_id, cl) : null,
+        config: rehber.config({ state, cl, autoStart: isNew && rehber.shouldAutoStart({ state, cl, wizardOpen: kurulum.needsWizard(db, business) }) }),
+        path: SAFE_RETURN.test(path) ? path : "/panel/randevular",
+        tipsFor: rehber.tipsFor,
+      };
     }
 
     if (path === "/panel" || path === "/") return r.redirect("/panel/randevular");
@@ -535,6 +573,8 @@ function createPanel(db, opts = {}) {
 
   function listPage(r, ctx, url, t, cookies) {
     const bid = ctx.business.id;
+    // "Kurulum %X" kartı panel ana sayfasında; sihirbaz açıkken onun şeridi yeterli
+    if (!kurulum.needsWizard(db, ctx.business)) ctx = { ...ctx, showSetupCard: true };
     const today = startOfLocalDay(t);
     const weekStart = today - ((localParts(t).weekday + 6) % 7) * DAY_MS; // Pazartesi
     const weekEnd = weekStart + 7 * DAY_MS;

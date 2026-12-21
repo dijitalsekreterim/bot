@@ -123,6 +123,16 @@ Yönetim → işletme → "Tehlikeli bölge" → **İşletmeyi sil**. Onay sayfa
 - Tek işlemde işletmenin tüm satırları silinir: randevular, hatırlatma ve yorum kayıtları, form onayları, müşteriler, konuşma oturumları, personel ve hizmet eşleşmeleri, hizmetler, personel/bildirim ayarları, panel kullanıcıları, oturumları ve davet/şifre bağlantıları. Tablolar şemadan bulunur (`business_id`, `user_id`, `appointment_id`, `staff_id`, `service_id` sütunları), ileride eklenen tablolar da kapsanır (`src/isletme-sil.js`).
 - Yöneticinin kendi işletmesi ve yönetici hesabı olan işletmeler silinemez. Kayda yalnızca `İşletme silindi: id=<id>` yazılır.
 
+## Maskot "Takvi" ve kurulum rehberi
+
+- Takvi, `src/takvi.js` içinde elle yazılmış tek bir satır içi SVG'dir (resim dosyası ve kütüphane yok, 10 KB altı). Adı yalnızca `NAME` sabitinde. Logo sürümünde el yok; rehber sürümünde iki küçük kol var. Pozlar sınıfla seçilir: `idle`, `point-left/right/up/down`, `wave`, `thumbs-up`, `check`, `smile`, `thinking`, `celebrate`. Animasyonlar yalnızca CSS transform/opacity; "hareketi azalt" açıksa durağan.
+- Stil `/panel/static/takvi.css`, tur betiği `/panel/static/rehber.js` olarak sunulur (CSP gereği satır içi betik yok). JavaScript kapalıysa panel aynen çalışır.
+- Kendi kaydolan işletmede (sihirbaz bittikten sonra) ilk girişte spot ışıklı tur açılır: Hizmetler → Çalışma saatleri → Personel (isteğe bağlı) → İşletme bilgileri ve Google yorum linki → WhatsApp numaranız (bildirimler) → Kendinize test mesajı. "İleri", "Geri", "Şimdilik geç", "2 / 6"; Esc kapatır.
+- Tur durumu panel kullanıcısı başına `takvi_rehber` tablosunda tutulur. Biten adım bir kez kutlanır; tümü bitince "Kurulum tamam!" mesajı çıkar.
+- Randevular sayfasında "Kurulum %X" kartı eksik adımlara bağlantı verir, hepsi bitince kaybolur. Personel, hizmet ve randevu listesi boşken Takvi doğru düğmeyi gösterir.
+- Sağ altta "Takvi'ye sor": sayfaya özel sabit ipuçları (yapay zeka yok) ve "Rehberi tekrar başlat".
+- Sihirbazdan önce açılmış eski işletmelerde tur kendiliğinden açılmaz, kart ve kutlama gösterilmez.
+
 ## Kalıcı depolama (önemli)
 
 Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya **Persistent Storage** ekleyip hedef yolu `/app/data` yapın. Eklenmezse her yeni yayında randevular silinir.
