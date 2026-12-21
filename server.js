@@ -61,6 +61,7 @@ const sendIfConnected = (pnid, fn) => (yonetim.isMetaNumberId(pnid) ? fn() : Pro
 const panel = createPanel(db, {
   log,
   setupLinkDir: path.dirname(process.env.DB_PATH || path.join(__dirname, "data", "bot.db")), // kurulum bağlantısı kayda değil dosyaya
+  dbPath: process.env.DB_PATH || path.join(__dirname, "data", "bot.db"), // işletme silmeden önceki yedek için
   sendText: WHATSAPP_TOKEN ? (pnid, to, body) => sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : null,
   flows: { publicPem: flowKeys && flowKeys.publicPem, graphToken: WHATSAPP_TOKEN },
 });

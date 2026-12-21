@@ -186,7 +186,7 @@ function createPanel(db, opts = {}) {
   const clearCookie = (name) => auth.cookie(name, "", { maxAgeSec: 0, secure });
   // WhatsApp formu (Flows): public key, Graph API token'ı ve uç nokta adresi (yalnızca yönetim düğmeleri kullanır)
   const flowsCfg = { ...(opts.flows || {}), endpointUri: `${base}/flows` };
-  const ext = createYonetim(db, { base, secure, preCookie: PRE_COOKIE, sessionMs: SESSION_MS, sessionCookie, loadSession: (c, t, r) => loadSession(c, t, r), normalizePhone, log, flows: flowsCfg });
+  const ext = createYonetim(db, { base, secure, preCookie: PRE_COOKIE, sessionMs: SESSION_MS, sessionCookie, loadSession: (c, t, r) => loadSession(c, t, r), normalizePhone, log, flows: flowsCfg, dbPath: opts.dbPath });
 
   async function handle(req, res) {
     const setCookies = [];

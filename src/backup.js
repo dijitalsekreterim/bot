@@ -37,6 +37,27 @@ function prune(dir, keep = KEEP) {
   return removed;
 }
 
+// Adlandırılmış anlık kopya (ör. silme öncesi): <dir>/<label>-YYYYMMDD-HHMM-<suffix>.db, İstanbul saatiyle.
+// Eski yedek temizliği (prune) yalnızca gece yedeklerine dokunur; bu dosyalar silinmez.
+function snapshot(db, { dbPath = defaultDbPath(), dir, nowMs = Date.now(), label, suffix }) {
+  if (!dbPath || dbPath === ":memory:" || String(dbPath).startsWith("file::memory:")) return { ok: false, skipped: "memory" };
+  if (!/^[a-z0-9-]+$/.test(label) || !/^[0-9A-Za-z-]+$/.test(String(suffix))) return { ok: false, error: "geçersiz ad" };
+  dir = dir || resolveDir(dbPath);
+  const p = localParts(nowMs);
+  const file = path.join(dir, `${label}-${p.year}${pad(p.month)}${pad(p.day)}-${pad(p.hour)}${pad(p.minute)}-${suffix}.db`);
+  const tmp = `${file}.tmp`;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    try { fs.unlinkSync(tmp); } catch {}
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    fs.renameSync(tmp, file);
+    return { ok: true, file };
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch {}
+    return { ok: false, error: e && e.message };
+  }
+}
+
 // Tek yedek alır. Aynı günün dosyası varsa üzerine yazılır (önce geçici dosyaya, sonra taşınır).
 // Döner: { ok, file?, removed?, skipped?, error? }
 function runBackup(db, { dbPath = defaultDbPath(), dir, nowMs = Date.now(), keep = KEEP, log = () => {} } = {}) {
@@ -114,4 +135,4 @@ function start(db, opts = {}) {
   return s;
 }
 
-module.exports = { runBackup, prune, createScheduler, start, resolveDir, fileFor, KEEP };
+module.exports = { snapshot, runBackup, prune, createScheduler, start, resolveDir, fileFor, KEEP };
