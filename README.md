@@ -67,7 +67,7 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 - Elle randevu ekleme (telefonla / yüz yüze): botla aynı çakışma kontrolü, çalışma saati kontrolü (istenirse dışına da eklenebilir). Telefonu girilmeyen randevulara hatırlatma gönderilmez.
 - Hizmetler: ekleme, düzenleme, aktif/pasif yapma (silme yok; eski randevular korunur)
 - Çalışma saatleri: her gün için kapalı ya da bir/iki zaman aralığı
-- Ayarlar: işletme adı, saat aralığı, en erken randevu süresi, kaç gün ileri, müşteri başına aktif randevu
+- Ayarlar: işletme adı, saat aralığı, aynı anda kaç müşteri, randevular arası hazırlık süresi, en erken randevu süresi, kaç gün ileri, müşteri başına aktif randevu
 
 **Kurulum sihirbazı (`/panel/kurulum`):** Kendi kaydolan işletme sahibi kayıttan sonra ve kurulum bitene kadar her girişte sihirbaza gelir; ilerleme %20'den başlar ("Hesabınız açıldı" baştan tamam). Dört adım: adres, çalışma saatleri (sektör şablonundan dolu, "Hafta içi hepsine uygula"), hizmetler ve fiyatlar (şablondan dolu satırlar, ekle/kaldır), botu deneme (numara bağlıysa wa.me düğmesi ve QR kod, bağlı değilse destek hattına WhatsApp'tan yazma düğmesi). Bitiş ekranında özet ve isteğe bağlı "Sonraki adımlar" listesi (personel, bildirimler, Google yorum ve harita) veri girildikçe kendiliğinden işaretlenir. Adımların tamamlanması gerçek veriden çıkarılır; şablondan gelen saat ve hizmetler için yalnızca "gözden geçirildi" anı saklanır. Sihirbazdan çıkılırsa diğer sayfalarda "Kurulum %60 tamamlandı · Devam et →" şeridi görünür (tarayıcı oturumu boyunca kapatılabilir). Sihirbazdan önce açılmış işletmeler yönlendirilmez; adres, saat ve en az bir hizmeti varsa tamam sayılır. Yönetici, işletme düzenleme sayfasındaki "Kurulum sihirbazı" bölümünden botun WhatsApp numarasını girer (wa.me düğmesi bu numaraya açılır) ve isterse kurulumu tamamlandı sayar. Askıdaki ya da denemesi biten işletmede sihirbaz salt okunurdur. Sayfalarda JavaScript yoktur; geçişler CSS görünüm geçişleriyle (View Transitions) yapılır ve "hareketi azalt" ayarında animasyonlar kapanır. `?t=` bağlantısıyla gelen ilk yönetici kurulumu aynı adreste eskisi gibi çalışır.
 
@@ -84,6 +84,16 @@ Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı
 - **Kayıt sektörleri:** Kuaför, Berber, Güzellik salonu, Diş kliniği, Veteriner, Pilates/Spor, Halı saha, Oto servis, Diğer. Berber "Saç kesimi (30), Saç + sakal (45), Sakal (15)" ile başlar ve "Hangi berberimizden…" diye sorar. Halı saha her gün 10:00–24:00, saat başı aralık ve "Saha kiralama (60 dk)" ile başlar; sahalar Personel sayfasından eklenir, saha seçtirme açık gelir ve soru "Hangi sahayı istersiniz?" olur. Eski "Kuaför/Berber" değeri Kuaför sayılır. Yönetici işletmenin sektörünü sonradan değiştirebilir (hizmetler ve saatler aynı kalır). Gece yarısı kapanışı veride "24:00", çalışma saatleri formunda "00:00" yazılır.
 - Bot "Ahmet", "ahmetle", "Ahmet'e", "Ahmet Bey", "Ayşe Hanım", yazım hatalı adlar ve "yarın 3'te Ahmet'e saç kesimi" gibi tek mesajı anlar; "usta, abi, abla, bey, hanım, hoca, doktor, dr" gibi hitaplar yok sayılır.
 - Onay özeti, hatırlatma, sahip bildirimi, günlük özet ve panel listesi personel adını unvansız gösterir (ör. "Saç kesimi · Ahmet"). Panel randevu listesinde personele göre filtre, elle randevu ekranında personel seçimi vardır.
+
+## Kapasite, bekleme süreli hizmet ve hazırlık süresi
+
+- **Aynı anda kaç müşteri** (Panel → Ayarlar, `businesses.parallel_capacity`, 1–20, varsayılan 1): Aktif personeli olmayan işletmede koltuk/çalışan sayısı. Bir saat, o anda üst üste binen randevu sayısı kapasiteden azken boştur. Personel varsa her personel aynı anda bir müşteri alır ve bu alan dikkate alınmaz (sayfada not görünür).
+- **Bekleme süreli hizmet** (Panel → Hizmetler, "Bu hizmette bekleme süresi var"): Uygulama, bekleme ve bitiriş süreleri (`active_before_min`, `wait_min`, `active_after_min`; `duration_min` her zaman toplam). Müşteri tek randevu ve toplam süre görür. Personel yalnızca uygulama ve bitiriş kısmında meşguldür; bekleme süresine tamamen sığan başka bir randevu aynı personele verilebilir. Haftalık takvimde bekleme kısmı çizgili ve "Bekleme" yazılı görünür.
+- **Randevular arası hazırlık süresi** (Panel → Ayarlar, `businesses.buffer_min`: Yok / 5 / 10 / 15 dk): Her randevunun sonuna o personel ya da koltuk için eklenir, müşteriye gösterilmez. Son randevu kapanışta bitebilir; hazırlık kapanıştan sonraya taşabilir.
+- **En erken randevu** seçenekleri 15 / 30 / 60 / 120 dk (varsayılan 60). Listede olmayan eski bir değer "(mevcut)" olarak korunur.
+- Hizmet süresi saat aralığına tam bölünmüyorsa (ör. 45 dk, 30 dk aralık) Hizmetler ve Ayarlar sayfasında 15 dk önerisi çıkar. Yeni kuaför ve berber kayıtları 15 dk aralıkla başlar.
+- Randevu satırına alındığı andaki bekleme ve hazırlık bilgisi yazılır (`wait_start_ms`, `wait_end_ms`, `block_end_ms`); sonradan ayar değişse de eski randevuların doluluğu değişmez. Eski randevularda bu sütunlar boştur ve eskisi gibi tek parça sayılır.
+- **Onay anında yeniden kontrol:** Sohbet ve form aynı giriş noktasından (`src/booking.js` → `tryBook`) geçer. İşletmenin askıda olup olmadığı, hizmet, en erken süre, randevu penceresi, çalışma saatleri, personel durumu, kapasite, bekleme ve hazırlık süresi kayıtla aynı `BEGIN IMMEDIATE` işleminde güncel değerlerle kontrol edilir; iki müşteri son yeri aynı anda onaylasa da biri alır.
 
 ## WhatsApp formu (Flows)
 
@@ -113,6 +123,8 @@ Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya
 - `server.js`: webhook sunucusu
 - `src/flow.js`: konuşma akışı
 - `src/slots.js`: boş saat hesaplama
+- `src/occupancy.js`: doluluk modeli (kapasite, bekleme süreli hizmet, hazırlık süresi)
+- `src/booking.js`: randevu kaydı için ortak giriş noktası (onay anında kurallar işlem içinde)
 - `src/db.js`: veritabanı
 - `src/whatsapp.js`: WhatsApp API
 - `src/interactive.js`: düğme ve liste mesajları (Meta sınırları, sayfalama, düz metin yedeği)

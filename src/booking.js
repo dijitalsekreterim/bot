@@ -1,8 +1,11 @@
 // Randevu kaydı için tek giriş noktası (sohbet akışı ve WhatsApp formu aynı kuralları kullanır).
-// Onay anında kurallar yeniden kontrol edilir: en erken randevu süresi, randevu penceresi, çalışma saatleri,
-// personelin aktifliği / hizmeti yapabilmesi / izni. Doluluk db.bookAppointment içinde, aynı işlemde kontrol edilir.
+// Onay anında, kayıtla aynı veritabanı işleminin (BEGIN IMMEDIATE) içinde kurallar güncel değerlerle yeniden
+// kontrol edilir: işletme açık mı (askı / deneme), hizmet aktif mi, en erken randevu süresi, randevu penceresi,
+// çalışma saatleri, personelin aktifliği / hizmeti yapabilmesi / izni, kapasite, bekleme ve hazırlık süresi.
+// Böylece iki müşteri son yeri aynı anda onaylasa da, özet gösterildikten sonra ayarlar değişse de kural bozulmaz.
 const db_ = require("./db");
 const staffMod = require("./staff");
+const occupancy = require("./occupancy");
 const { staffCandidatesAt } = require("./slots");
 const { DAY_MS, localParts, localToMs, startOfLocalDay } = require("./time");
 
@@ -12,31 +15,50 @@ function fitsRanges(ranges, dayStartMs, startMs, endMs) {
   return ranges.some(([o, c]) => startMs >= localToMs(p.year, p.month, p.day, o) && endMs <= localToMs(p.year, p.month, p.day, c));
 }
 
-// Dönüş: { id, staffId } ya da { error: "gecmis" | "uygun_degil" | "dolu" }
+// İşletmenin güncel hali (işlem içinde okunur)
+function freshBusiness(db, id) {
+  const b = db.prepare("SELECT * FROM businesses WHERE id = ?").get(id);
+  if (!b) return null;
+  let hours = {};
+  try { hours = JSON.parse(b.hours_json) || {}; } catch { hours = {}; }
+  return { ...b, hours };
+}
+
+// Dönüş: { id, staffId } ya da { error: "gecmis" | "uygun_degil" | "dolu" | "kapali" }
 // staffId: müşterinin seçtiği personel; verilmezse ("Farketmez") uygun ve boş biri atanır (staffPrefer önce denenir).
+// business: çağıranın elindeki işletme (yalnızca kimliği kullanılır; kurallar işlem içinde veritabanından okunur).
 function tryBook(db, { business, service, startMs, nowMs, phone, name = null, staffId = null, staffPrefer = null }) {
-  if (startMs < nowMs + business.min_lead_min * 60000) return { error: "gecmis" };
-  if (startMs >= startOfLocalDay(nowMs) + (business.booking_days + 1) * DAY_MS) return { error: "uygun_degil" };
-  const endMs = startMs + service.duration_min * 60000;
-  const dayStart = startOfLocalDay(startMs);
-  let staffPart = {};
-  if (staffMod.hasActiveStaff(db, business.id)) {
-    if (staffId != null) {
-      const s = staffMod.capableStaff(db, business.id, service.id).find((x) => x.id === staffId);
-      if (!s || !staffMod.staffWorksAt(s, business, startMs, endMs)) return { error: "uygun_degil" };
-      staffPart = { staffId };
-    } else {
-      const candidates = staffCandidatesAt(db, business, service, startMs, staffPrefer);
-      if (!candidates.length) return { error: "uygun_degil" };
-      staffPart = { staffCandidates: candidates };
+  const validate = () => {
+    const b = freshBusiness(db, business.id);
+    if (!b || !b.active || require("./yonetim").isBlocked(b, nowMs)) return { error: "kapali" };
+    const svc = db.prepare("SELECT * FROM services WHERE id = ? AND business_id = ? AND active = 1").get(service.id, b.id);
+    if (!svc) return { error: "uygun_degil" };
+    if (startMs < nowMs + b.min_lead_min * 60000) return { error: "gecmis" };
+    if (startMs >= startOfLocalDay(nowMs) + (b.booking_days + 1) * DAY_MS) return { error: "uygun_degil" };
+    const endMs = startMs + occupancy.parts(svc).total * 60000;
+    const dayStart = startOfLocalDay(startMs);
+    if (!staffMod.hasActiveStaff(db, b.id)) {
+      const ranges = b.hours[String(localParts(dayStart + 12 * 3600 * 1000).weekday)] || [];
+      return fitsRanges(ranges, dayStart, startMs, endMs) ? { staffId: null, staffCandidates: null } : { error: "uygun_degil" };
     }
-  } else if (!fitsRanges(business.hours[String(localParts(dayStart + 12 * 3600 * 1000).weekday)] || [], dayStart, startMs, endMs)) {
-    return { error: "uygun_degil" };
-  }
-  const id = db_.bookAppointment(db, { businessId: business.id, serviceId: service.id, phone, name, startMs, endMs, nowMs, ...staffPart });
-  if (!id) return { error: "dolu" };
-  const row = db.prepare("SELECT staff_id FROM appointments WHERE id = ?").get(id);
-  return { id, staffId: row ? row.staff_id : null };
+    if (staffId != null) {
+      const s = staffMod.capableStaff(db, b.id, svc.id).find((x) => x.id === staffId);
+      if (!s || !staffMod.staffWorksAt(s, b, startMs, endMs)) return { error: "uygun_degil" };
+      return { staffId, staffCandidates: null };
+    }
+    const candidates = staffCandidatesAt(db, b, svc, startMs, staffPrefer);
+    return candidates.length ? { staffId: null, staffCandidates: candidates } : { error: "uygun_degil" };
+  };
+  return db_.bookChecked(db, {
+    businessId: business.id,
+    serviceId: service.id,
+    phone,
+    name,
+    startMs,
+    endMs: startMs + occupancy.parts(service).total * 60000,
+    nowMs,
+    validate,
+  });
 }
 
 module.exports = { tryBook, fitsRanges };

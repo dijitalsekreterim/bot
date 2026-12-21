@@ -9,6 +9,7 @@ const { ctaReply } = require("./whatsapp");
 const { buttonsReply, listReply, flowReply, paginate } = require("./interactive");
 const flowtoken = require("./flowtoken");
 const booking = require("./booking");
+const occupancy = require("./occupancy");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate, fmtDateShort } = require("./time");
 const notify = require("./notify");
 
@@ -409,9 +410,9 @@ function staffSwitch(ctx, service, base) {
 
 // O saatte çalışan ve boş olan uygun personel (tercih edilen önce)
 function bookableCandidates(ctx, service, startMs) {
-  const endMs = startMs + service.duration_min * 60000;
-  return staffCandidatesAt(ctx.db, ctx.business, service, startMs, ctx.st.staffPrefer).filter(
-    (id) => !db_.getAppointmentsBetween(ctx.db, ctx.business.id, startMs, endMs, id).length
+  const pl = occupancy.plan(startMs, service, occupancy.bufferOf(ctx.business));
+  return staffCandidatesAt(ctx.db, ctx.business, service, startMs, ctx.st.staffPrefer).filter((id) =>
+    occupancy.fits(pl.intervals, db_.getAppointmentsBetween(ctx.db, ctx.business.id, startMs, pl.blockEndMs, id), 1)
   );
 }
 

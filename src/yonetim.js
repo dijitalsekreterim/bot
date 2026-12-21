@@ -124,11 +124,13 @@ function weekHours(weekday, saturday, sunday = []) {
 const SECTORS = {
   kuafor: {
     label: "Kuaför",
+    slotStep: 15, // 45 dk gibi süreler 30 dk aralığa tam bölünmediği için kuaför/berberde 15 dk
     hours: weekHours(H("09:00", "20:00"), H("09:00", "20:00")),
     services: [["Saç kesimi", 30], ["Saç + sakal", 45], ["Sakal tıraşı", 20]],
   },
   berber: {
     label: "Berber",
+    slotStep: 15,
     hours: weekHours(H("09:00", "20:00"), H("09:00", "20:00")),
     services: [["Saç kesimi", 30], ["Saç + sakal", 45], ["Sakal", 15]],
   },

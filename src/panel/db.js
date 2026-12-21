@@ -100,24 +100,26 @@ const saveHours = (db, businessId, hours) =>
 const saveSettings = (db, businessId, s) =>
   db
     .prepare(
-      "UPDATE businesses SET name = ?, slot_step_min = ?, min_lead_min = ?, booking_days = ?, max_active_per_customer = ? WHERE id = ?"
+      "UPDATE businesses SET name = ?, slot_step_min = ?, min_lead_min = ?, booking_days = ?, max_active_per_customer = ?, parallel_capacity = ?, buffer_min = ? WHERE id = ?"
     )
-    .run(s.name, s.slot_step_min, s.min_lead_min, s.booking_days, s.max_active_per_customer, businessId);
+    .run(s.name, s.slot_step_min, s.min_lead_min, s.booking_days, s.max_active_per_customer, s.parallel_capacity ?? 1, s.buffer_min ?? 0, businessId);
 
 // ---- Hizmetler (pasifler dahil)
 const listServices = (db, businessId) =>
   db.prepare("SELECT * FROM services WHERE business_id = ? ORDER BY active DESC, sort, id").all(businessId);
 const getServiceAny = (db, businessId, id) => db.prepare("SELECT * FROM services WHERE business_id = ? AND id = ?").get(businessId, id);
+// Bekleme alanları verilmezse (ör. kurulum sihirbazı) beklemesiz hizmet; duration_min her zaman toplam süre
+const waitParts = (s) => [s.active_before_min ?? s.duration_min, s.wait_min || 0, s.active_after_min || 0];
 function addService(db, businessId, s) {
   const r = db
-    .prepare("INSERT INTO services (business_id, name, duration_min, price_text, sort) VALUES (?, ?, ?, ?, ?)")
-    .run(businessId, s.name, s.duration_min, s.price_text || null, s.sort);
+    .prepare("INSERT INTO services (business_id, name, duration_min, price_text, sort, active_before_min, wait_min, active_after_min) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(businessId, s.name, s.duration_min, s.price_text || null, s.sort, ...waitParts(s));
   return Number(r.lastInsertRowid);
 }
 const updateService = (db, businessId, id, s) =>
   db
-    .prepare("UPDATE services SET name = ?, duration_min = ?, price_text = ?, sort = ? WHERE id = ? AND business_id = ?")
-    .run(s.name, s.duration_min, s.price_text || null, s.sort, id, businessId).changes > 0;
+    .prepare("UPDATE services SET name = ?, duration_min = ?, price_text = ?, sort = ?, active_before_min = ?, wait_min = ?, active_after_min = ? WHERE id = ? AND business_id = ?")
+    .run(s.name, s.duration_min, s.price_text || null, s.sort, ...waitParts(s), id, businessId).changes > 0;
 const setServiceActive = (db, businessId, id, active) =>
   db.prepare("UPDATE services SET active = ? WHERE id = ? AND business_id = ?").run(active ? 1 : 0, id, businessId).changes > 0;
 

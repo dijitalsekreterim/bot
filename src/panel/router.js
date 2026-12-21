@@ -318,7 +318,7 @@ function createPanel(db, opts = {}) {
     }
 
     if (path === "/panel/hizmetler" && method === "GET") {
-      return r.send(200, views.servicesPage(ctx, { services: pdb.listServices(db, bid) }));
+      return r.send(200, views.servicesPage(ctx, { services: pdb.listServices(db, bid), step: business.slot_step_min }));
     }
     if (path === "/panel/hizmetler/yeni") {
       if (method === "GET") return r.send(200, views.serviceFormPage(ctx, {}));
@@ -352,25 +352,33 @@ function createPanel(db, opts = {}) {
     }
 
     if (path === "/panel/ayarlar") {
-      if (method === "GET") return r.send(200, views.settingsPage(ctx, { values: business, email: session.email }));
+      const pageOpts = { email: session.email, services: pdb.listServices(db, bid), hasStaff: staffMod.hasActiveStaff(db, bid) };
+      if (method === "GET") return r.send(200, views.settingsPage(ctx, { values: business, ...pageOpts }));
       const values = {
         name: clean(body.name, 80),
         slot_step_min: String(body.slot_step_min ?? ""),
         min_lead_min: String(body.min_lead_min ?? ""),
         booking_days: String(body.booking_days ?? ""),
         max_active_per_customer: String(body.max_active_per_customer ?? ""),
+        parallel_capacity: String(body.parallel_capacity ?? "1"),
+        buffer_min: String(body.buffer_min ?? "0"),
       };
-      const fail = (error) => r.send(400, views.settingsPage(ctx, { values, error, email: session.email }));
+      const fail = (error) => r.send(400, views.settingsPage(ctx, { values, error, ...pageOpts }));
       if (!values.name || values.name.length > 80) return fail("İşletme adı 1–80 karakter olmalı.");
       const step = intIn(values.slot_step_min, 10, 60);
       if (![10, 15, 20, 30, 60].includes(step)) return fail("Saat aralığı 10, 15, 20, 30 ya da 60 dakika olmalı.");
+      // En erken randevu: 15 / 30 / 60 / 120; listede olmayan eski değer (ör. 45) değiştirilmeden kaydedilebilir
       const lead = intIn(values.min_lead_min, 0, 1440);
-      if (lead == null) return fail("En erken randevu süresi 0 ile 1440 dakika arasında olmalı.");
+      if (lead == null || (!views.LEAD_OPTIONS.includes(lead) && lead !== business.min_lead_min)) return fail("En erken randevu süresi 15, 30, 60 ya da 120 dakika olmalı.");
+      const capacity = intIn(values.parallel_capacity, 1, 20);
+      if (capacity == null) return fail("Aynı anda kaç müşteri alabileceğiniz 1 ile 20 arasında olmalı.");
+      const buffer = intIn(values.buffer_min, 0, 15);
+      if (![0, 5, 10, 15].includes(buffer)) return fail("Hazırlık süresi Yok, 5, 10 ya da 15 dakika olmalı.");
       const days = intIn(values.booking_days, 1, 60);
       if (days == null) return fail("İleri tarih sınırı 1 ile 60 gün arasında olmalı.");
       const maxActive = intIn(values.max_active_per_customer, 1, 10);
       if (maxActive == null) return fail("Müşteri başına aktif randevu 1 ile 10 arasında olmalı.");
-      pdb.saveSettings(db, bid, { name: values.name, slot_step_min: step, min_lead_min: lead, booking_days: days, max_active_per_customer: maxActive });
+      pdb.saveSettings(db, bid, { name: values.name, slot_step_min: step, min_lead_min: lead, booking_days: days, max_active_per_customer: maxActive, parallel_capacity: capacity, buffer_min: buffer });
       return r.redirect("/panel/ayarlar?m=ayarlar");
     }
 

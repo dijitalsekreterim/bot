@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { DatabaseSync } = require("node:sqlite");
 const staff = require("./staff");
+const occupancy = require("./occupancy");
 
 function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data", "bot.db")) {
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -74,6 +75,7 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data",
     );
   `);
   staff.migrate(db); // personel tabloları ve randevulara staff_id sütunu (eklemeli)
+  occupancy.migrate(db); // kapasite, bekleme süreli hizmet, hazırlık süresi sütunları (eklemeli)
   return db;
 }
 
@@ -119,21 +121,21 @@ function getService(db, businessId, serviceId) {
   return db.prepare("SELECT * FROM services WHERE business_id = ? AND id = ? AND active = 1").get(businessId, serviceId);
 }
 
-// Belirli aralıkla çakışan onaylı randevular.
+// Belirli aralıkla çakışan onaylı randevular (hazırlık süresi dahil: block_end_ms).
 // staffId verilirse o personelin dolu saatleri: kendi randevuları + personelsiz (eski) randevular.
 // Personelsiz randevunun kime ait olduğu bilinmediği için herkesi meşgul sayar (çift randevu olmasın).
 function getAppointmentsBetween(db, businessId, fromMs, toMs, staffId = null) {
   if (staffId != null) {
     return db
       .prepare(
-        `SELECT * FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms < ? AND end_ms > ?
+        `SELECT * FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms < ? AND COALESCE(block_end_ms, end_ms) > ?
          AND (staff_id = ? OR staff_id IS NULL) ORDER BY start_ms`
       )
       .all(businessId, toMs, fromMs, staffId);
   }
   return db
     .prepare(
-      "SELECT * FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms < ? AND end_ms > ? ORDER BY start_ms"
+      "SELECT * FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms < ? AND COALESCE(block_end_ms, end_ms) > ? ORDER BY start_ms"
     )
     .all(businessId, toMs, fromMs);
 }
@@ -150,35 +152,65 @@ function getUpcomingForCustomer(db, businessId, phone, nowMs) {
 }
 
 // Çakışmayı aynı işlem içinde kontrol edip kaydeder. Saat doluysa null döner.
-// - staffId yok, staffCandidates yok: işletme bazında (personelsiz işletme, eskisi gibi) her çakışma engeller.
-// - staffId: sadece o personelin randevuları ve personelsiz randevular çakışır.
+// - staffId yok, staffCandidates yok: işletme bazında (personelsiz işletme); aynı anda en fazla parallel_capacity randevu.
+// - staffId: sadece o personelin randevuları ve personelsiz randevular çakışır (personel aynı anda bir müşteri).
 // - staffCandidates [id, ...] ("Farketmez"): sırayla ilk boş personel atanır; hepsi doluysa null.
+// Bekleme süreli hizmette yalnızca uygulama ve bitiriş kısmı, hazırlık süresi de randevu sonuna eklenerek sayılır.
 // Kontrol ve kayıt aynı BEGIN IMMEDIATE işleminde olduğu için eşzamanlı isteklerde çift randevu oluşmaz.
-function bookAppointment(db, { businessId, serviceId, phone, name, startMs, endMs, nowMs, staffId = null, staffCandidates = null }) {
+function bookAppointment(db, args) {
+  const r = bookChecked(db, args);
+  return r.id || null;
+}
+
+// bookAppointment'ın ayrıntılı hali. validate(): işlemin içinde, doluluktan önce çağrılır; { error } dönerse kayıt
+// yapılmaz, { staffId } ya da { staffCandidates } dönerse personel seçimi onunla değiştirilir (güncel kurallar).
+// Dönüş: { id, staffId } ya da { error: "dolu" | validate'in hatası }
+function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, nowMs, staffId = null, staffCandidates = null, validate = null }) {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const overlap = "SELECT 1 FROM appointments WHERE business_id = ? AND status = 'confirmed' AND start_ms < ? AND end_ms > ?";
-    const staffClash = db.prepare(`${overlap} AND (staff_id = ? OR staff_id IS NULL) LIMIT 1`);
+    if (validate) {
+      const v = validate() || {};
+      if (v.error) {
+        db.exec("ROLLBACK");
+        return { error: v.error };
+      }
+      if (v.staffId !== undefined || v.staffCandidates !== undefined) {
+        staffId = v.staffId ?? null;
+        staffCandidates = v.staffCandidates ?? null;
+      }
+    }
+    const biz = db.prepare("SELECT * FROM businesses WHERE id = ?").get(businessId) || {};
+    const service = db.prepare("SELECT * FROM services WHERE id = ? AND business_id = ?").get(serviceId, businessId);
+    if (validate && service) endMs = startMs + occupancy.parts(service).total * 60000; // güncel hizmet süresi
+    const buffer = occupancy.bufferOf(biz);
+    // Süre hizmetin toplam süresinden farklı verildiyse (eski çağrılar) beklemesiz tek parça sayılır
+    const pl = service && endMs === startMs + occupancy.parts(service).total * 60000
+      ? occupancy.plan(startMs, service, buffer)
+      : { endMs, waitStartMs: null, waitEndMs: null, blockEndMs: endMs + buffer * 60000, intervals: [[startMs, endMs + buffer * 60000]] };
+    const from = startMs;
+    const to = pl.blockEndMs;
+    const busyFor = (sid) => getAppointmentsBetween(db, businessId, from, to, sid);
     let chosen = null;
     if (Array.isArray(staffCandidates)) {
-      chosen = staffCandidates.find((sid) => !staffClash.get(businessId, endMs, startMs, sid)) ?? null;
+      chosen = staffCandidates.find((sid) => occupancy.fits(pl.intervals, busyFor(sid), 1)) ?? null;
     } else if (staffId != null) {
-      chosen = staffClash.get(businessId, endMs, startMs, staffId) ? null : staffId;
-    } else if (!db.prepare(`${overlap} LIMIT 1`).get(businessId, endMs, startMs)) {
+      chosen = occupancy.fits(pl.intervals, busyFor(staffId), 1) ? staffId : null;
+    } else if (occupancy.fits(pl.intervals, busyFor(null), occupancy.capacityOf(biz))) {
       chosen = "none";
     }
     if (chosen == null) {
       db.exec("ROLLBACK");
-      return null;
+      return { error: "dolu" };
     }
+    const sid = chosen === "none" ? null : chosen;
     const { lastInsertRowid } = db
       .prepare(
-        `INSERT INTO appointments (business_id, service_id, customer_phone, customer_name, start_ms, end_ms, created_ms, staff_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO appointments (business_id, service_id, customer_phone, customer_name, start_ms, end_ms, created_ms, staff_id, wait_start_ms, wait_end_ms, block_end_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(businessId, serviceId, phone, name || null, startMs, endMs, nowMs, chosen === "none" ? null : chosen);
+      .run(businessId, serviceId, phone, name || null, startMs, pl.endMs, nowMs, sid, pl.waitStartMs, pl.waitEndMs, pl.blockEndMs);
     db.exec("COMMIT");
-    return Number(lastInsertRowid);
+    return { id: Number(lastInsertRowid), staffId: sid };
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
@@ -250,6 +282,7 @@ module.exports = {
   getAppointmentsBetween,
   getUpcomingForCustomer,
   bookAppointment,
+  bookChecked,
   cancelAppointment,
   getSession,
   saveSession,

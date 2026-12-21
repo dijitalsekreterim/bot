@@ -4,32 +4,39 @@
 const { DAY_MS, localParts, localToMs, startOfLocalDay } = require("./time");
 const { getAppointmentsBetween } = require("./db");
 const staffMod = require("./staff");
+const occupancy = require("./occupancy");
 
-function slotsInRanges(p, ranges, durMs, stepMs, earliest, busy) {
+// Aralıklarda adım adım aday saatler. Randevunun tamamı (bekleme dahil) çalışma aralığına sığmalı;
+// hazırlık süresi kapanıştan sonraya taşabilir. Doluluk: bekleme hariç meşgul kısımlar + hazırlık, kapasiteyle.
+function slotsInRanges(p, ranges, service, stepMs, earliest, busy, { capacity = 1, buffer = 0 } = {}) {
   const slots = [];
+  const durMs = occupancy.parts(service).total * 60000;
   for (const [open, close] of ranges) {
     const openMs = localToMs(p.year, p.month, p.day, open);
     const closeMs = localToMs(p.year, p.month, p.day, close);
     for (let t = openMs; t + durMs <= closeMs; t += stepMs) {
       if (t < earliest) continue;
-      const end = t + durMs;
-      if (!busy.some((a) => a.start_ms < end && a.end_ms > t)) slots.push(t);
+      if (occupancy.fits(occupancy.plan(t, service, buffer).intervals, busy, capacity)) slots.push(t);
     }
   }
   return slots;
 }
 
-// Bir personelin o gün bu hizmet için boş başlangıç saatleri
+// Günün randevuları ve komşu günlerden taşanlar (hazırlık süresi gece yarısını geçebilir)
+const busyAround = (db, business, dayStartMs, staffId = null) => getAppointmentsBetween(db, business.id, dayStartMs - DAY_MS, dayStartMs + 2 * DAY_MS, staffId);
+
+// Bir personelin o gün bu hizmet için boş başlangıç saatleri (personel aynı anda bir müşteri)
 function freeSlotsForStaff(db, business, service, staff, dayStartMs, nowMs) {
   const p = localParts(dayStartMs + 12 * 60 * 60 * 1000);
   const ranges = staffMod.staffRangesForDay(staff, business, dayStartMs);
   if (!ranges.length) return [];
-  const busy = getAppointmentsBetween(db, business.id, dayStartMs, dayStartMs + DAY_MS, staff.id);
-  return slotsInRanges(p, ranges, service.duration_min * 60000, business.slot_step_min * 60000, nowMs + business.min_lead_min * 60000, busy);
+  const busy = busyAround(db, business, dayStartMs, staff.id);
+  return slotsInRanges(p, ranges, service, business.slot_step_min * 60000, nowMs + business.min_lead_min * 60000, busy, { capacity: 1, buffer: occupancy.bufferOf(business) });
 }
 
 // Bir gün için boş başlangıç saatleri (UTC ms listesi).
 // staffId: personelli işletmede belirli usta; verilmezse ("Farketmez") hizmeti yapabilen herhangi bir ustanın boş saatleri.
+// Personelsiz işletmede aynı anda en fazla parallel_capacity randevu.
 function freeSlotsForDay(db, business, service, dayStartMs, nowMs, staffId = null) {
   if (staffMod.hasActiveStaff(db, business.id)) {
     const capable = staffMod.capableStaff(db, business.id, service.id).filter((s) => staffId == null || s.id === staffId);
@@ -41,15 +48,18 @@ function freeSlotsForDay(db, business, service, dayStartMs, nowMs, staffId = nul
   const p = localParts(dayStartMs + 12 * 60 * 60 * 1000); // günün ortası: doğru tarih/gün
   const ranges = business.hours[String(p.weekday)] || [];
   if (!ranges.length) return [];
-  const busy = getAppointmentsBetween(db, business.id, dayStartMs, dayStartMs + DAY_MS);
-  return slotsInRanges(p, ranges, service.duration_min * 60000, business.slot_step_min * 60000, nowMs + business.min_lead_min * 60000, busy);
+  const busy = busyAround(db, business, dayStartMs);
+  return slotsInRanges(p, ranges, service, business.slot_step_min * 60000, nowMs + business.min_lead_min * 60000, busy, {
+    capacity: occupancy.capacityOf(business),
+    buffer: occupancy.bufferOf(business),
+  });
 }
 
 // "Farketmez" için: bu saatte çalışan ve boş olan uygun personel, en az randevusu olan önce.
 // Sıra yalnızca öneridir; kesin atama db.bookAppointment içinde, aynı işlemde yapılır.
 // preferId: müşterinin adını yazdığı personel (boşsa önce o denenir).
 function staffCandidatesAt(db, business, service, startMs, preferId = null) {
-  const endMs = startMs + service.duration_min * 60000;
+  const endMs = startMs + occupancy.parts(service).total * 60000;
   const dayStart = startOfLocalDay(startMs);
   const load = db.prepare(
     "SELECT COUNT(*) AS n FROM appointments WHERE business_id = ? AND staff_id = ? AND status = 'confirmed' AND start_ms >= ? AND start_ms < ?"
