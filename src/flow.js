@@ -8,6 +8,7 @@ const staffMod = require("./staff");
 const { ctaReply } = require("./whatsapp");
 const { buttonsReply, listReply, flowReply, paginate } = require("./interactive");
 const flowtoken = require("./flowtoken");
+const booking = require("./booking");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate, fmtDateShort } = require("./time");
 const notify = require("./notify");
 
@@ -874,39 +875,30 @@ function book(ctx, service, dayStart, startMs) {
   // Özet gösterildikten sonra başka kanaldan (form, panel) randevu alınmış olabilir
   const limit = overLimit(ctx);
   if (limit) return limit;
-  // Özetten sonra çalışma saatleri, usta (pasif / izin) ya da randevu penceresi değişmiş olabilir:
-  // saat hâlâ güncel kurallara göre sunulabiliyor mu
-  // (doluluk ayrıca bookAppointment içinde, aynı işlemde kontrol edilir)
-  const p = localParts(dayStart + 12 * 3600 * 1000);
-  const endMs = startMs + service.duration_min * 60000;
-  const inWindow = startMs < startOfLocalDay(ctx.nowMs) + (ctx.business.booking_days + 1) * DAY_MS;
-  const inHours = rangesFor(ctx, service, dayStart).some(([o, c]) => startMs >= localToMs(p.year, p.month, p.day, o) && endMs <= localToMs(p.year, p.month, p.day, c));
-  if (!inWindow || !inHours) {
+  // Özetten sonra çalışma saatleri, usta (pasif / izin) ya da randevu penceresi değişmiş olabilir: kurallar
+  // booking.tryBook içinde yeniden kontrol edilir; doluluk aynı işlemde (çift randevu olmaz).
+  const info = staffInfo(ctx);
+  const r = booking.tryBook(ctx.db, {
+    business: ctx.business,
+    service,
+    startMs,
+    nowMs: ctx.nowMs,
+    phone: ctx.phone,
+    name: cleanName(ctx.name), // WhatsApp profil adı: kontrol karakteri yok, en fazla 80 karakter (formdaki gibi)
+    staffId: info.mode ? staffIdOf(ctx) : null,
+    staffPrefer: info.mode ? ctx.st.staffPrefer : null,
+  });
+  if (r.error === "gecmis") return showTimes(ctx, service, dayStart, "Bu saat artık geçti. ");
+  if (r.error === "uygun_degil") {
     const sid = staffIdOf(ctx);
     if (sid != null && !staffMod.capableStaff(ctx.db, ctx.business.id, service.id).some((x) => x.id === sid)) ctx.st = {}; // usta pasif yapıldı
     return advance(ctx, service, { day: dayStart }, "Üzgünüm, bu saat artık uygun değil. ");
   }
-  const info = staffInfo(ctx);
-  const staffPart = !info.mode
-    ? {}
-    : ctx.st.staffId != null
-      ? { staffId: ctx.st.staffId }
-      : { staffCandidates: staffCandidatesAt(ctx.db, ctx.business, service, startMs, ctx.st.staffPrefer) };
-  const id = db_.bookAppointment(ctx.db, {
-    businessId: ctx.business.id,
-    serviceId: service.id,
-    phone: ctx.phone,
-    name: cleanName(ctx.name), // WhatsApp profil adı: kontrol karakteri yok, en fazla 80 karakter (formdaki gibi)
-    startMs,
-    endMs,
-    nowMs: ctx.nowMs,
-    ...staffPart,
-  });
-  if (!id) return showTimes(ctx, service, dayStart, "Üzgünüm, bu saat az önce doldu. ");
+  if (r.error) return showTimes(ctx, service, dayStart, "Üzgünüm, bu saat az önce doldu. ");
+  const id = r.id;
   notify.emit(ctx.db, { type: "booked", businessId: ctx.business.id, appointmentId: id, source: "bot", nowMs: ctx.nowMs });
   ctx.save(S.MENU);
-  const row = info.mode ? ctx.db.prepare("SELECT staff_id FROM appointments WHERE id = ?").get(id) : null;
-  const who = row ? staffName(ctx, row.staff_id) : null;
+  const who = info.mode ? staffName(ctx, r.staffId) : null;
   return [bookedText({ serviceName: service.name, startMs, who, businessName: ctx.business.name })];
 }
 

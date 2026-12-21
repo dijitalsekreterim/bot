@@ -12,7 +12,8 @@ const db_ = require("./db");
 const staffMod = require("./staff");
 const notify = require("./notify");
 const flowtoken = require("./flowtoken");
-const { freeSlotsForDay, staffCandidatesAt } = require("./slots");
+const { freeSlotsForDay } = require("./slots");
+const booking = require("./booking");
 const { bookedText } = require("./flow");
 const { clip } = require("./interactive");
 const { validSignature, GRAPH_VERSION } = require("./whatsapp");
@@ -382,19 +383,10 @@ function confirm(ctx, sel) {
     return summaryScreen(ctx, { ...r, day: startOfLocalDay(s) }, s, { error: fail });
   }
   const { db, business, nowMs } = ctx;
-  const staffMode = staffMod.hasActiveStaff(db, business.id);
-  const staffPart = !staffMode ? {} : r.staffId != null ? { staffId: r.staffId } : { staffCandidates: staffCandidatesAt(db, business, r.service, startMs) };
-  const id = db_.bookAppointment(db, {
-    businessId: business.id,
-    serviceId: r.service.id,
-    phone: ctx.customerKey,
-    name: r.name,
-    startMs,
-    endMs: startMs + r.service.duration_min * 60000,
-    nowMs,
-    ...staffPart,
-  });
-  if (!id) return summaryScreen(ctx, r, startMs, { error: fail });
+  // Sohbetteki akışla aynı giriş noktası: kurallar onay anında yeniden kontrol edilir, doluluk aynı işlemde
+  const b = booking.tryBook(db, { business, service: r.service, startMs, nowMs, phone: ctx.customerKey, name: r.name, staffId: r.staffId });
+  if (b.error) return summaryScreen(ctx, r, startMs, { error: fail });
+  const id = b.id;
   if (ctx.markConfirmed) ctx.markConfirmed(doneKey, id);
   notify.emit(db, { type: "booked", businessId: business.id, appointmentId: id, source: "bot", nowMs });
   db_.saveSession(db, business.id, ctx.customerKey, "menu", {}, nowMs); // sohbet akışı baştan başlar
