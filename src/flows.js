@@ -23,6 +23,16 @@ const FLOW_JSON_VERSION = "7.3";
 const DATA_API_VERSION = "4.0";
 const MAX_BODY = 1024 * 1024;
 const MAX_DAYS = 60; // takvimde en fazla gösterilen gün (booking_days daha büyükse)
+// Meta ChipsSelector sınırları (Flow JSON 6.3+; kökte on-select-action 7.1+): en az 2, en fazla 20 seçenek.
+// Boş saatler bu aralıktaysa kutucuk, değilse eski açılır liste (Dropdown, en fazla 200 seçenek).
+const CHIPS_MIN = 2;
+const CHIPS_MAX = 20;
+// Hizmetler kutucukta ancak azsa okunaklı kalır (uzun adlar); Meta sınırından küçük, ürün kararı
+const SERVICE_CHIPS_MAX = 6;
+const NEAREST_PREFIX = "⚡ ";
+const nearestLabel = (t) => `${NEAREST_PREFIX}${t} (en yakın)`;
+// Gizli kutucuk bileşeni de geçerli bir veri kaynağı ister: devre dışı iki yer tutucu
+const CHIP_PLACEHOLDER = [{ id: "_1", title: "-", enabled: false }, { id: "_2", title: "-", enabled: false }];
 
 // ---- Veritabanı (eklemeli)
 const columns = (db, table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
@@ -134,15 +144,17 @@ const optArray = (ex) => ({
   items: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, description: { type: "string" }, enabled: { type: "boolean" } } },
   __example__: ex,
 });
+const strArray = (ex) => ({ type: "array", items: { type: "string" }, __example__: ex });
 const exchange = (islem, withTime = false) => ({
   name: "data_exchange",
   payload: {
     islem,
     hizmet: "${form.hizmet}",
+    hizmet_kutucuk: "${form.hizmet_kutucuk}",
     personel: "${form.personel}",
     tarih: "${form.tarih}",
     ad: "${form.ad}",
-    ...(withTime ? { saat: "${form.saat}" } : {}),
+    ...(withTime ? { saat: "${form.saat}", saat_kutucuk: "${form.saat_kutucuk}" } : {}),
   },
 });
 
@@ -158,12 +170,20 @@ function buildFlowJson(business = {}) {
         title: "Randevu",
         data: {
           hizmetler: optArray([{ id: "1", title: "Saç kesimi", description: "30 dk" }]),
+          hizmet_kutucuklari: optArray([{ id: "1", title: "Saç kesimi · 30 dk" }, { id: "2", title: "Sakal · 15 dk" }]),
+          hizmet_kutucuk_gorunur: bool(true),
+          hizmet_liste_gorunur: bool(false),
+          secili_hizmet_kutucuk: strArray(["1"]),
           personeller: optArray([{ id: "any", title: "Farketmez" }]),
           personel_gorunur: bool(false),
           min_tarih: str("2026-12-21"),
           max_tarih: str("2027-01-04"),
           kapali_tarihler: { type: "array", items: { type: "string" }, __example__: [] },
           saatler: optArray([{ id: "10:00", title: "10:00" }]),
+          saat_kutucuklari: optArray([{ id: "10:00", title: "⚡ 10:00 (en yakın)" }, { id: "10:30", title: "10:30" }]),
+          saat_kutucuk_gorunur: bool(true),
+          saat_liste_gorunur: bool(false),
+          secili_saat_kutucuk: strArray([]),
           saat_yok: bool(false),
           saat_yok_metni: str("-"),
           uyari: str("-"),
@@ -178,7 +198,28 @@ function buildFlowJson(business = {}) {
           type: "SingleColumnLayout",
           children: [
             { type: "TextBody", text: "${data.uyari}", visible: "${data.uyari_gorunur}", "font-weight": "bold" },
-            { type: "Dropdown", name: "hizmet", label: "Hizmet", "data-source": "${data.hizmetler}", required: true, "init-value": "${data.secili_hizmet}", "on-select-action": exchange("hizmet") },
+            // Az hizmet: tek seçimli kutucuk; çok hizmet: açılır liste (hangisinin görüneceğini sunucu belirler)
+            {
+              type: "ChipsSelector",
+              name: "hizmet_kutucuk",
+              label: "Hizmet",
+              "data-source": "${data.hizmet_kutucuklari}",
+              "max-selected-items": 1,
+              required: "${data.hizmet_kutucuk_gorunur}",
+              visible: "${data.hizmet_kutucuk_gorunur}",
+              "init-value": "${data.secili_hizmet_kutucuk}",
+              "on-select-action": exchange("hizmet"),
+            },
+            {
+              type: "Dropdown",
+              name: "hizmet",
+              label: "Hizmet",
+              "data-source": "${data.hizmetler}",
+              required: "${data.hizmet_liste_gorunur}",
+              visible: "${data.hizmet_liste_gorunur}",
+              "init-value": "${data.secili_hizmet}",
+              "on-select-action": exchange("hizmet"),
+            },
             {
               type: "Dropdown",
               name: "personel",
@@ -201,7 +242,26 @@ function buildFlowJson(business = {}) {
               "init-value": "${data.secili_tarih}",
               "on-select-action": exchange("tarih"),
             },
-            { type: "Dropdown", name: "saat", label: "Saat", "data-source": "${data.saatler}", required: true, "init-value": "${data.secili_saat}" },
+            // Boş saatler: 2–20 saat tek seçimli kutucuk (ilki en yakın saat), aksi halde açılır liste
+            {
+              type: "ChipsSelector",
+              name: "saat_kutucuk",
+              label: "Saat",
+              "data-source": "${data.saat_kutucuklari}",
+              "max-selected-items": 1,
+              required: "${data.saat_kutucuk_gorunur}",
+              visible: "${data.saat_kutucuk_gorunur}",
+              "init-value": "${data.secili_saat_kutucuk}",
+            },
+            {
+              type: "Dropdown",
+              name: "saat",
+              label: "Saat",
+              "data-source": "${data.saatler}",
+              required: "${data.saat_liste_gorunur}",
+              visible: "${data.saat_liste_gorunur}",
+              "init-value": "${data.secili_saat}",
+            },
             { type: "TextBody", text: "${data.saat_yok_metni}", visible: "${data.saat_yok}" },
             { type: "TextInput", name: "ad", label: "Ad Soyad", "input-type": "text", required: true, "init-value": "${data.ad}" },
             { type: "Footer", label: "Devam", "on-click-action": exchange("devam", true) },
@@ -310,13 +370,25 @@ function formScreen(ctx, sel = {}, { warn = "" } = {}) {
   else if (!r.times.length) {
     saatler = [{ id: "yok", title: "Boş saat yok", enabled: false }];
     saatYok = true;
-  } else saatler = r.times.map((t) => ({ id: t, title: t }));
+  } else saatler = r.times.map((t, i) => ({ id: t, title: i === 0 ? nearestLabel(t) : t }));
+  // Kutucuk yalnızca Meta sınırları içinde (2–20 seçenek); dışında eski açılır liste
+  const saatKutucuk = r.times.length >= CHIPS_MIN && r.times.length <= CHIPS_MAX;
+  const hizmetKutucuk = r.services.length >= CHIPS_MIN && r.services.length <= SERVICE_CHIPS_MAX;
+  const seciliSaat = r.times.includes(sel.saat) ? sel.saat : "";
   const today = r.days[0];
   const kapali = r.days.filter((d) => !r.open.includes(d)).map(isoOf);
   return {
     screen: "RANDEVU",
     data: {
       hizmetler: r.services.map((s) => ({ id: String(s.id), title: clip(s.name, 30), description: `${s.duration_min} dk${s.price_text ? " · " + s.price_text : ""}` })),
+      hizmet_kutucuklari: hizmetKutucuk ? r.services.map((s) => ({ id: String(s.id), title: `${clip(s.name, 30)} · ${s.duration_min} dk` })) : CHIP_PLACEHOLDER,
+      hizmet_kutucuk_gorunur: hizmetKutucuk,
+      hizmet_liste_gorunur: !hizmetKutucuk,
+      secili_hizmet_kutucuk: hizmetKutucuk && r.service ? [String(r.service.id)] : [],
+      saat_kutucuklari: saatKutucuk ? r.times.map((t, i) => ({ id: t, title: i === 0 ? nearestLabel(t) : t })) : CHIP_PLACEHOLDER,
+      saat_kutucuk_gorunur: saatKutucuk,
+      saat_liste_gorunur: !saatKutucuk,
+      secili_saat_kutucuk: saatKutucuk && seciliSaat ? [seciliSaat] : [],
       personeller,
       personel_gorunur: r.ask,
       min_tarih: isoOf(today),
@@ -330,7 +402,7 @@ function formScreen(ctx, sel = {}, { warn = "" } = {}) {
       secili_hizmet: r.service ? String(r.service.id) : "",
       secili_personel: r.chosen ? String(r.chosen.id) : "any",
       secili_tarih: r.day != null ? isoOf(r.day) : "",
-      secili_saat: r.times.includes(sel.saat) ? sel.saat : "",
+      secili_saat: seciliSaat,
       ad: r.name || customerName(ctx),
     },
   };
@@ -420,11 +492,13 @@ function respond(ctx, payload) {
   if (action === "INIT") return formScreen(ctx, {});
   if (action === "BACK") return formScreen(ctx, ctx.lastSel || {});
   if (action !== "data_exchange") return formScreen(ctx, {});
+  // Kutucuk değeri dizi gelir (tek seçim); doluysa açılır listeye göre önceliklidir
+  const chip = (v) => (Array.isArray(v) && v.length ? String(v[0]) : "");
   const sel = {
-    hizmet: String(data.hizmet ?? "").slice(0, 20),
+    hizmet: (chip(data.hizmet_kutucuk) || String(data.hizmet ?? "")).slice(0, 20),
     personel: String(data.personel ?? "").slice(0, 20),
     tarih: String(data.tarih ?? "").slice(0, 10),
-    saat: String(data.saat ?? "").slice(0, 5),
+    saat: (chip(data.saat_kutucuk) || String(data.saat ?? "")).slice(0, 5),
     ad: cleanName(data.ad),
   };
   ctx.remember(sel);
@@ -663,4 +737,7 @@ module.exports = {
   respond,
   FLOW_JSON_VERSION,
   DATA_API_VERSION,
+  CHIPS_MIN,
+  CHIPS_MAX,
+  SERVICE_CHIPS_MAX,
 };
