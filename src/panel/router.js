@@ -29,6 +29,7 @@ const katilim = require("../katilim");
 const sorularPage = require("./sorular-page");
 const raporPage = require("./rapor-page");
 const guzellikPage = require("./guzellik-page");
+const googlePage = require("./google-page");
 const beklemePage = require("./bekleme-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
@@ -85,8 +86,8 @@ const FLASH = {
   sifre: "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.",
 };
 
-Object.assign(FLASH, YON_FLASH, staffPage.FLASH, guzellikPage.FLASH);
-const FLASH_WARN = new Set(["g_hata", "odeme_hata", "odeme_yok", "katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
+Object.assign(FLASH, YON_FLASH, staffPage.FLASH, guzellikPage.FLASH, googlePage.FLASH);
+const FLASH_WARN = new Set(["google_hata", "g_hata", "odeme_hata", "odeme_yok", "katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları
@@ -404,6 +405,10 @@ function createPanel(db, opts = {}) {
       return r.redirect(`/panel/randevular?m=${ok ? "iptal_bildirildi" : "iptal_bildirilemedi"}`);
     }
 
+    if (googlePage.PATHS.test(path)) {
+      const done = await googlePage.handle(r, ctx, { db, path, method, body, url, t });
+      if (done !== null) return done;
+    }
     if (guzellikPage.PATHS.test(path)) {
       const done = guzellikPage.handle(r, ctx, { db, path, method, body, t, normalizePhone });
       if (done !== null) return done;
@@ -463,7 +468,7 @@ function createPanel(db, opts = {}) {
     }
 
     if (path === "/panel/ayarlar") {
-      const pageOpts = { email: session.email, services: pdb.listServices(db, bid), hasStaff: staffMod.hasActiveStaff(db, bid) };
+      const pageOpts = { email: session.email, services: pdb.listServices(db, bid), hasStaff: staffMod.hasActiveStaff(db, bid), extra: googlePage.card(ctx, db, t) };
       if (method === "GET") return r.send(200, views.settingsPage(ctx, { values: business, ...pageOpts }));
       const values = {
         name: clean(body.name, 80),
@@ -621,6 +626,7 @@ function createPanel(db, opts = {}) {
     const bid = ctx.business.id;
     // "Kurulum %X" kartı panel ana sayfasında; sihirbaz açıkken onun şeridi yeterli
     if (!kurulum.needsWizard(db, ctx.business)) ctx = { ...ctx, showSetupCard: true };
+    ctx = { ...ctx, banner: [ctx.banner || "", googlePage.bar(ctx, db)] }; // Google Takvim daveti / "bağlı ✓"
     const today = startOfLocalDay(t);
     const weekStart = today - ((localParts(t).weekday + 6) % 7) * DAY_MS; // Pazartesi
     const weekEnd = weekStart + 7 * DAY_MS;

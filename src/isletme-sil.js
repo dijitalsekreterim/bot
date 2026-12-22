@@ -37,6 +37,9 @@ function deleteBusiness(db, businessId, { dbPath, dir, nowMs = Date.now() } = {}
     const n = db.prepare(sql).run(...args).changes;
     if (n) deleted[table] = (deleted[table] || 0) + n;
   };
+  // Google Takvim bağlantısı varsa belirteç silmeden önce alınır, silme bitince Google'da iptal edilir
+  let googleToken = null;
+  try { googleToken = require("./google-takvim").tokenForDeletion(db, id); } catch {}
   const APPTS = "SELECT id FROM appointments WHERE business_id = ?";
   const USERS = "SELECT id FROM panel_users WHERE business_id = ?";
   const STAFF = "SELECT id FROM staff WHERE business_id = ?";
@@ -61,7 +64,8 @@ function deleteBusiness(db, businessId, { dbPath, dir, nowMs = Date.now() } = {}
     db.exec("ROLLBACK");
     return { ok: false, error: e.message, backupFile: snap.file };
   }
-  return { ok: true, backupFile: snap.file, deleted };
+  if (googleToken) require("./google-takvim").revoke(googleToken).catch(() => {});
+  return { ok: true, backupFile: snap.file, deleted, googleRevoked: !!googleToken };
 }
 
 module.exports = { deleteBusiness };

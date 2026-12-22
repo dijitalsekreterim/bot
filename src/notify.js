@@ -283,6 +283,7 @@ function emitQuestion(db, ev) {
 // İptalde boşalan saat, bekleme listesindeki uygun müşteriye teklif edilir (src/bekleme.js).
 function emit(db, ev) {
   try {
+    require("./google-takvim").enqueue(db, ev); // Google Takvim bağlıysa eşitleme kuyruğuna (yalnızca veritabanı)
     if (!config.sender) return;
     if (ev && ev.type === "cancelled") {
       const w = new Promise((resolve) => setImmediate(resolve))
