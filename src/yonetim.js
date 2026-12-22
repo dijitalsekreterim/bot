@@ -35,6 +35,8 @@ function addColumns(db, table, defs) {
 }
 
 function migrate(db) {
+  require("./abonelik").migrate(db); // abonelik iptali alanları
+  require("./legal").migrate(db); // hukuki metin onayları
   addColumns(db, "businesses", [
     ["status", "TEXT NOT NULL DEFAULT 'aktif'"], // var olan işletmeler aktif kalır
     ["plan", "TEXT NOT NULL DEFAULT 'baslangic'"],
@@ -75,6 +77,8 @@ function migrate(db) {
 function businessAccess(business, nowMs) {
   const status = business && business.status ? business.status : "aktif";
   if (status === "askida" || status === "iptal") return { ok: false, reason: status, status };
+  // Panelden iptal edilmiş abonelik: dönem sonuna kadar açık, sonra kapalı
+  if (business && business.cancel_at_ms != null && nowMs >= Number(business.cancel_at_ms)) return { ok: false, reason: "iptal", status };
   if (status === "deneme" && business.trial_ends_ms != null) {
     const left = Number(business.trial_ends_ms) - nowMs;
     if (left <= 0) return { ok: false, reason: "deneme_bitti", status };

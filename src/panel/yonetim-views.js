@@ -3,6 +3,8 @@
 const { html, raw, layout, authLayout, csrfField } = require("./views");
 const { fmtTime, fmtDate, localParts, DAY_MS } = require("../time");
 const yon = require("../yonetim");
+const legal = require("../legal");
+const abonelik = require("../abonelik");
 
 const KVKK_URL = "https://dijitalsekreterim.com.tr/kvkk.html";
 const TERMS_URL = "https://dijitalsekreterim.com.tr/kullanim-kosullari.html";
@@ -24,6 +26,11 @@ const isoDate = (ms) => {
   return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
 };
 const tl = (n) => n.toLocaleString("tr-TR");
+// "15 Ocak 2027 Cuma" (yıl dahil; abonelik tarihleri için)
+const longDate = (ms) => {
+  const parts = fmtDate(ms).split(" ");
+  return `${parts[0]} ${parts[1]} ${localParts(ms).year} ${parts.slice(2).join(" ")}`;
+};
 const errBox = (error) => (error ? html`<div class="flash err">${error}</div>` : "");
 const sel = (a, b) => raw(String(a) === String(b) ? " selected" : "");
 
@@ -55,9 +62,35 @@ function statusBadge(b, nowMs) {
 }
 
 // ---- Abonelik / devam sayfası
-function subscriptionPage(ctx, { access }) {
+// İptal bölümü: iptal edilmemişse "Aboneliği iptal et"; iptal edildiyse bitiş tarihi ve (dönem bitmediyse) "İptali geri al"
+function cancelSection(ctx, { access, nowMs }) {
   const b = ctx.business;
-  const body = html`${EXTRA_CSS}<h1>Abonelik</h1>
+  const st = abonelik.state(b, nowMs);
+  if (st.canceled && st.pending) {
+    return html`<div class="card"><p><b>Aboneliğiniz iptal edildi.</b> Hizmetiniz <b>${longDate(st.effectiveMs)} ${fmtTime(st.effectiveMs)}</b> tarihine kadar devam edecek; bu tarihten sonra yenilenmeyecek ve ücret alınmayacak.</p>
+<form method="post" action="/panel/abonelik/iptal-geri-al">${csrfField(ctx.csrf)}<button class="btn" type="submit">İptali geri al</button></form></div>`;
+  }
+  if (st.canceled) {
+    return html`<div class="card"><p>Aboneliğiniz ${longDate(st.effectiveMs)} tarihinde sona erdi. Yeniden başlamak için bizimle iletişime geçin: <a href="tel:+905309302972">${yon.SUPPORT_PHONE}</a></p></div>`;
+  }
+  if (!access.ok) return "";
+  return html`<div class="card"><p class="muted">Aboneliğinizi dilediğiniz zaman iptal edebilirsiniz. Hizmet, ödediğiniz (ya da deneme) döneminin sonuna kadar devam eder.</p><a class="btn ghost sm" href="/panel/abonelik/iptal">Aboneliği iptal et</a></div>`;
+}
+
+// İptal onay sayfası
+function cancelConfirmPage(ctx, { effectiveMs }) {
+  const body = html`<h1>Aboneliği iptal et</h1>
+<div class="card"><p>İptal ederseniz hizmetiniz <b>${longDate(effectiveMs)} ${fmtTime(effectiveMs)}</b> tarihine kadar devam eder. Bu tarihten sonra bot yeni randevu almaz, panel görüntüleme moduna geçer ve sizden ücret alınmaz.</p>
+<p>Otomatik yenileme kapanır. Bu tarihe kadar fikrinizi değiştirirseniz bu sayfadan "İptali geri al" diyebilirsiniz.</p>
+<p class="muted">İade koşulları için <a href="https://dijitalsekreterim.com.tr/iptal-iade.html" target="_blank" rel="noopener">İptal ve İade Koşulları</a> sayfasına bakın.</p>
+<form method="post" action="/panel/abonelik/iptal">${csrfField(ctx.csrf)}
+<div class="actions"><button class="btn danger" type="submit">Evet, aboneliği iptal et</button><a class="btn ghost" href="/panel/abonelik">Vazgeç</a></div></form></div>`;
+  return layout({ ...ctx, active: "abonelik" }, "Aboneliği iptal et", body);
+}
+
+function subscriptionPage(ctx, { access, nowMs = Date.now(), notice = null }) {
+  const b = ctx.business;
+  const body = html`${EXTRA_CSS}<h1>Abonelik</h1>${notice ? html`<div class="flash ok">${notice}</div>` : ""}
 <div class="card"><p><b>Durum:</b> ${yon.STATUSES[b.status] || b.status}${access.reason === "deneme_bitti" ? " (süresi doldu)" : ""}<br>
 <b>Paket:</b> ${yon.PLANS[b.plan] || b.plan} · ${yon.PERIODS[b.billing_period] || b.billing_period}${b.kurucu ? html` · <span class="badge ok">Kurucu müşteri %${yon.KURUCU_DISCOUNT} indirim</span>` : ""}
 ${b.trial_ends_ms != null && b.status === "deneme" ? html`<br><b>Deneme bitişi:</b> ${fmtDateTime(b.trial_ends_ms)}` : ""}</p>
@@ -67,7 +100,9 @@ ${access.ok ? "" : html`<p>Paneliniz şu an sadece görüntüleme modunda. Rande
 <div class="plans">${Object.entries(yon.PLANS).map(
     ([k, label]) => html`<div class="card"><b>${label}</b><div style="font-size:22px;font-weight:800;color:#0E7490">${tl(yon.PLAN_PRICES[k])} TL<span class="muted">/ay + KDV</span></div></div>`
   )}</div>
-<p class="muted">Yıllık ödemede 2 ay bedava. İlk ${yon.KURUCU_LIMIT} müşteriye ömür boyu %${yon.KURUCU_DISCOUNT} kurucu müşteri indirimi.</p>`;
+<p class="muted">Yıllık ödemede 2 ay bedava. İlk ${yon.KURUCU_LIMIT} müşteriye ömür boyu %${yon.KURUCU_DISCOUNT} kurucu müşteri indirimi.</p>
+<h2>İptal</h2>
+${cancelSection(ctx, { access, nowMs })}`;
   return layout({ ...ctx, active: "abonelik" }, "Abonelik", body);
 }
 
@@ -87,7 +122,8 @@ ${errBox(error)}
 <label for="phone">Cep telefonu</label><input id="phone" type="tel" name="phone" value="${values.phone || ""}" maxlength="20" placeholder="05xx xxx xx xx" inputmode="tel" autocomplete="tel" required>
 <label for="password">Şifre (en az 10 karakter)</label><input id="password" type="password" name="password" minlength="10" maxlength="200" autocomplete="new-password" required>
 <div class="hp" aria-hidden="true"><label for="website">Web sitesi</label><input id="website" type="text" name="website" tabindex="-1" autocomplete="off"></div>
-<label class="check"><input type="checkbox" name="kvkk" value="1"${raw(values.kvkk ? " checked" : "")} required> <span><a href="${KVKK_URL}" target="_blank" rel="noopener">KVKK Aydınlatma Metni</a>'ni okudum, <a href="${TERMS_URL}" target="_blank" rel="noopener">Kullanım Koşulları</a>'nı kabul ediyorum.</span></label>
+${legal.informNotice()}
+${legal.acceptanceCheckbox(!!values.sozlesmeler)}
 <button class="btn block accent" type="submit">Hesabımı oluştur</button></form>
 <p class="muted">Zaten hesabınız var mı? <a href="/panel/giris">Giriş yapın</a></p></div>`
   );
@@ -165,6 +201,8 @@ ${isNew ? "" : html`<p class="muted">Sektör değişince personel sorusunun vars
 <div class="row"><div><label for="trial_date">Deneme bitiş tarihi</label><input id="trial_date" type="date" name="trial_date" value="${values.trial_date || ""}"></div>
 <div><label for="trial_time">Saat</label><input id="trial_time" type="time" name="trial_time" value="${values.trial_time || ""}"></div></div>
 <p class="muted">Boş bırakılırsa deneme bitişi yok. Saat boşsa 23:59 kabul edilir.</p>
+${isNew ? "" : html`<label for="paid_until_date">Ödenen dönemin bitişi (isteğe bağlı)</label><input id="paid_until_date" type="date" name="paid_until_date" value="${values.paid_until_date || ""}">
+<p class="muted">Online ödeme gelene kadar elle girilir. Sahip aboneliği panelden iptal ederse erişim bu tarihin sonunda durur; boşsa kayıt tarihine göre dönem sonu kullanılır.</p>`}
 <label for="phone_number_id">WhatsApp numara kimliği (Meta "Phone number ID")</label><input id="phone_number_id" type="text" name="phone_number_id" value="${values.phone_number_id || ""}" maxlength="30" inputmode="numeric" placeholder="Boşsa bağlı değil">`;
 }
 
@@ -265,7 +303,9 @@ function linkPage(ctx, { title, link, expiresMs, note, backHref }) {
 }
 
 module.exports = {
+  longDate,
   deletePage,
+  cancelConfirmPage,
   banner,
   subscriptionPage,
   signupPage,
