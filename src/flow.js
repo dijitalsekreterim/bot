@@ -12,6 +12,7 @@ const booking = require("./booking");
 const occupancy = require("./occupancy");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate, fmtDateShort } = require("./time");
 const notify = require("./notify");
+const katilim = require("./katilim");
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 const FAQ_HINT = "Randevu için 'randevu' yazabilirsiniz.";
@@ -27,6 +28,8 @@ const S = {
   CANCEL_CONFIRM: "cancel_confirm",
   MINE: "my_appts",
   MINE_ACT: "my_appt_action",
+  RESCHEDULE: "reschedule", // hatırlatmadaki "Ertele": yeni saat seçimi
+  NOSHOW: "noshow_confirm", // gelmeme geçmişi olan müşteriden ek onay
 };
 const BOOKING_STATES = new Set([S.SERVICE, S.STAFF, S.DAY, S.TIME, S.CONFIRM]);
 
@@ -140,6 +143,8 @@ function handle(db, { business, phone, name, text, replyId = null, nowMs }) {
   // Seçim: dokunulan id ya da yazılan numaranın karşılığı
   if (tapped) {
     const id = String(replyId);
+    // Hatırlatmadaki Geliyorum / Ertele / İptal (etkileşimli mesaj ya da şablon düğmesi): oturumdan bağımsız
+    if (/^rm:(ok|er|ip):\d{1,12}$/.test(id)) return reminderPick(ctx, id);
     if (ctx.opts.includes(id) || GLOBAL_IDS.has(id)) ctx.pick = id;
     else if (expired) return menuReply(ctx, "Bu seçimin süresi doldu, baştan başlayalım.\n\n", { greet: false });
     else return ['Bu seçim artık geçerli değil 🙂 Son mesajdaki seçeneklerden seçebilir ya da "menü" yazabilirsiniz.'];
@@ -169,6 +174,8 @@ function handle(db, { business, phone, name, text, replyId = null, nowMs }) {
     case S.CANCEL_CONFIRM: return onCancelConfirm(ctx);
     case S.MINE: return onMine(ctx);
     case S.MINE_ACT: return onMineAct(ctx);
+    case S.RESCHEDULE: return onReschedule(ctx);
+    case S.NOSHOW: return onNoShow(ctx);
     default: return onMenu(ctx);
   }
 }
@@ -873,6 +880,14 @@ function book(ctx, service, dayStart, startMs) {
   if (startMs < ctx.nowMs + ctx.business.min_lead_min * 60000) {
     return showTimes(ctx, service, dayStart, "Bu saat artık geçti. ");
   }
+  // Daha önce randevusuna gelmediği işaretlenen müşteriden kayıttan önce nazik bir ek onay
+  if (!ctx.data.nsOk && katilim.noShowCount(ctx.db, ctx.business.id, ctx.phone) >= katilim.NO_SHOW_LIMIT) {
+    const body =
+      `Önceki birkaç randevunuza gelemediğinizi gördüm, olabilir 🙂 Yerinizi sizin için ayırabilmemiz için bu randevuya gelebileceğinizi onaylar mısınız?\n\n` +
+      `📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}`;
+    const btns = [{ id: "ns:yes", title: "✅ Evet, geleceğim", text: "Evet, geleceğim" }, { id: "ns:no", title: "Vazgeç" }];
+    return show(ctx, S.NOSHOW, { serviceId: service.id, dayStart, startMs, ...ctx.st }, buttonsReply(body, btns));
+  }
   // Özet gösterildikten sonra başka kanaldan (form, panel) randevu alınmış olabilir
   const limit = overLimit(ctx);
   if (limit) return limit;
@@ -956,6 +971,98 @@ function onMineAct(ctx) {
   }
   if (ctx.pick === "ax:back") return listMine(ctx);
   return onMenu(ctx);
+}
+
+// Gelmeme geçmişi olan müşterinin ek onayı
+function onNoShow(ctx) {
+  const { serviceId, dayStart, startMs } = ctx.data;
+  const service = db_.getService(ctx.db, ctx.business.id, serviceId);
+  if (!service) return startBooking(ctx);
+  const yn = ctx.pick === "ns:yes" ? "yes" : ctx.pick === "ns:no" ? "no" : nlu.yesNo(ctx.k);
+  if (yn === "yes") {
+    ctx.data = { ...ctx.data, nsOk: true };
+    return book(ctx, service, dayStart, startMs);
+  }
+  if (yn === "no") return menuReply(ctx, "Tamam, randevu alma işlemini bıraktım.\n\n", { greet: false });
+  const r = globalIntents(ctx);
+  if (r) return r;
+  return ['Onaylamak için "1" ya da "evet", vazgeçmek için "2" yazın.'];
+}
+
+// ---- Hatırlatma düğmeleri
+const GONE = 'Bu randevu artık geçerli değil (iptal edilmiş ya da saati geçmiş olabilir). Randevularınızı görmek için "randevularım" yazabilirsiniz.';
+
+function reminderPick(ctx, id) {
+  const [, act, num] = id.split(":");
+  const a = upcomingOf(ctx).find((x) => x.id === Number(num)); // yalnızca bu müşterinin gelecekteki onaylı randevusu
+  if (!a) {
+    ctx.save(S.MENU);
+    return [GONE];
+  }
+  if (act === "ok") {
+    katilim.confirmByCustomer(ctx.db, ctx.business.id, ctx.phone, a.id, ctx.nowMs);
+    ctx.save(S.MENU);
+    return [`Teşekkürler, sizi bekliyoruz 😊\n\n${apptLine(a)}`];
+  }
+  if (act === "ip") return askCancelConfirm(ctx, a);
+  return rescheduleOffer(ctx, a);
+}
+
+// Aynı hizmet (ve mümkünse aynı personel) için eski saate en yakın 3 boş saat
+function rescheduleOffer(ctx, a, prefix = "") {
+  const service = db_.getService(ctx.db, ctx.business.id, a.service_id);
+  if (!service) return startCancel(ctx, "Bu hizmet artık verilmiyor. ");
+  const staffId = a.staff_id != null && staffMod.capableStaff(ctx.db, ctx.business.id, service.id).some((x) => x.id === a.staff_id) ? a.staff_id : null;
+  const first = startOfLocalDay(ctx.nowMs);
+  let all = [];
+  for (let i = 0; i <= ctx.business.booking_days && all.length < 40; i++) {
+    all = all.concat(freeSlotsForDay(ctx.db, ctx.business, service, first + i * DAY_MS, ctx.nowMs, staffId));
+  }
+  const near = nlu.nearestSlots(all.filter((ms) => ms !== a.start_ms), a.start_ms, 3);
+  const rows = [
+    ...near.map((ms) => ({ id: `rs:${a.id}:${ms}`, title: `${fmtDateShort(ms)} ${fmtTime(ms)}`, description: service.name, text: `${fmtDate(ms)} ${fmtTime(ms)}` })),
+    { id: `rs:${a.id}:x`, title: "📅 Başka gün seç", text: "Başka gün seç" },
+    { id: "rs:no", title: "Vazgeç", text: "Vazgeç, randevum kalsın" },
+  ];
+  const body = `${prefix}${apptLine(a)}\n\n${near.length ? "Hangi saate erteleyelim? Yeni saat onaylanınca eski randevunuz iptal edilir." : "Yakın günlerde boş saat bulamadım."}`;
+  return show(ctx, S.RESCHEDULE, { id: a.id, staffId }, listReply(body, "Saat seç", rows, { hint: "Numarasını yazın." }));
+}
+
+function onReschedule(ctx) {
+  const { id, staffId } = ctx.data;
+  if (ctx.pick === "rs:no") {
+    ctx.save(S.MENU);
+    return ["Tamam, randevunuz duruyor. 👍"];
+  }
+  if (ctx.pick === `rs:${id}:x`) {
+    return ['Yeni gün ve saati seçelim. Yeni randevunuz oluşunca eski randevunuzu "randevularım" yazarak iptal edebilirsiniz.', ...startBooking(ctx)];
+  }
+  const m = typeof ctx.pick === "string" ? /^rs:(\d{1,12}):(\d{10,15})$/.exec(ctx.pick) : null;
+  if (m && Number(m[1]) === id) {
+    const a = upcomingOf(ctx).find((x) => x.id === id);
+    if (!a) {
+      ctx.save(S.MENU);
+      return [GONE];
+    }
+    const service = db_.getService(ctx.db, ctx.business.id, a.service_id);
+    if (!service) return startCancel(ctx, "Bu hizmet artık verilmiyor. ");
+    const startMs = Number(m[2]);
+    // Önce yeni saat alınır (yer garanti), sonra eski randevu iptal edilir
+    const r = booking.tryBook(ctx.db, { business: ctx.business, service, startMs, nowMs: ctx.nowMs, phone: ctx.phone, name: a.customer_name, staffId: staffId ?? null, staffPrefer: staffId == null ? a.staff_id : null });
+    if (r.error) return rescheduleOffer(ctx, a, "Üzgünüm, bu saat az önce doldu. ");
+    if (!db_.cancelAppointment(ctx.db, ctx.business.id, ctx.phone, a.id, ctx.nowMs)) {
+      db_.cancelAppointment(ctx.db, ctx.business.id, ctx.phone, r.id);
+      ctx.save(S.MENU);
+      return ["Üzgünüm, randevunuz değiştirilemedi. Lütfen işletmeyi arayın."];
+    }
+    notify.emit(ctx.db, { type: "cancelled", businessId: ctx.business.id, appointmentId: a.id, source: "bot", nowMs: ctx.nowMs });
+    notify.emit(ctx.db, { type: "booked", businessId: ctx.business.id, appointmentId: r.id, source: "bot", nowMs: ctx.nowMs });
+    ctx.save(S.MENU);
+    return [`🔁 Randevunuz ertelendi.\n\n📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}`];
+  }
+  const g = globalIntents(ctx);
+  if (g) return g;
+  return ['Listeden yeni saati seçebilir ya da "vazgeç" yazabilirsiniz.'];
 }
 
 // ---- İptal

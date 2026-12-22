@@ -26,6 +26,7 @@ Gizli bilgiler koda yazılmaz:
 - `DEMO_PHONE_NUMBER_ID`: Test numarasının "Phone number ID"si. Girilirse bu numaraya "Demo Kuaför" adlı örnek işletme ve 3 hizmet otomatik eklenir.
 - `DEMO_BUSINESS_NAME` (isteğe bağlı): Örnek işletmenin adı
 - `REMINDER_TEMPLATE` (isteğe bağlı): Meta'da onaylanmış hatırlatma şablonunun adı (Türkçe, gövdede 3 değişken: {{1}} işletme, {{2}} gün ve saat, {{3}} hizmet). Girilmezse müşteri son 24 saatte yazmadıysa hatırlatma atlanır.
+- `REMINDER_TEMPLATE_V2` (isteğe bağlı): Geliyorum / Ertele / İptal hızlı yanıt düğmeli hatırlatma şablonunun adı (taslak: `docs/meta-sablonlar/randevu_hatirlatma_v2.json`). Girilirse pencere dışında `REMINDER_TEMPLATE` yerine bu kullanılır.
 
 ## Hatırlatmalar
 
@@ -33,6 +34,13 @@ Bot her dakika randevuları kontrol eder; randevudan 24 saat ve 2 saat önce mü
 
 - `OWNER_NOTIFY_TEMPLATE` (isteğe bağlı): İşletme sahibi bildirimleri için Meta'da onaylanmış şablonun adı (ör. `isletme_bildirimi`, Türkçe, 4 değişken: {{1}} müşteri, {{2}} tarih-saat, {{3}} hizmet, {{4}} "oluşturuldu"/"iptal edildi"; günlük özet şablonla gönderilmez). Girilmezse sahip son 24 saatte işletme numarasına yazmadıysa bildirim atlanır.
 - `BACKUP_DIR` (isteğe bağlı): Gece yedeklerinin klasörü. Varsayılan veritabanının yanındaki `backups` (`/app/data/backups`).
+
+### Düğmeli hatırlatma, Ertele ve gelmeme
+
+- Müşteri son 24 saatte yazdıysa hatırlatma **✅ Geliyorum / 🔁 Ertele / ❌ İptal** düğmeleriyle gider. Pencere dışındaysa `REMINDER_TEMPLATE_V2` girilmişse aynı düğmeli onaylı şablon, yoksa eskisi gibi `REMINDER_TEMPLATE` kullanılır. Şablon taslağı: `docs/meta-sablonlar/`.
+- **Geliyorum:** panelde randevunun yanında "✓ Geliyorum dedi" görünür. **İptal:** bot önce onay sorar, sonra saat boşalır. **Ertele:** aynı hizmet (ve aynı personel) için eski saate en yakın 3 boş saat; seçilince önce yeni randevu alınır, sonra eskisi iptal edilir.
+- Panelde başlamış randevularda tek dokunuşla **Geldi / Gelmedi**. 2 kez "Gelmedi" işaretlenen müşteriye bot, sohbetten aldığı bir sonraki randevuyu kaydetmeden önce nazik bir ek onay sorar.
+- Sütunlar (eklemeli): `appointments.customer_confirmed_ms`, `appointments.attendance`. Kod: `src/katilim.js`.
 
 ## Sahip bildirimleri
 

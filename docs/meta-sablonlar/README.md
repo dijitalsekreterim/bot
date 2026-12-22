@@ -1,0 +1,20 @@
+# Meta mesaj şablonları (taslak)
+
+Bu klasördeki dosyalar Meta'ya gönderilecek şablonların taslağıdır. Kod bir şablonu ancak ilgili ortam değişkeni girildiğinde kullanır; değişken boşken davranış bugünküyle aynıdır.
+
+## randevu_hatirlatma_v2 (Geliyorum / Ertele / İptal düğmeli hatırlatma)
+
+- Kategori: **Utility** (hizmet). Metinde kampanya, indirim ya da tanıtım olmamalı; yoksa Meta pazarlama sayabilir.
+- Dil: Türkçe (`tr`).
+- Değişkenler: `{{1}}` işletme adı, `{{2}}` gün ve saat (ör. "yarın 14:00"), `{{3}}` hizmet (personel varsa "Saç kesimi · Ahmet").
+- Düğmeler sırası önemli: 1. Geliyorum, 2. Ertele, 3. İptal. Kod düğmelere bu sırayla `rm:ok:<randevu>`, `rm:er:<randevu>`, `rm:ip:<randevu>` dönüş değerlerini koyar.
+
+### Kurucunun yapacakları
+
+1. Meta Business Suite → WhatsApp Yöneticisi → **Mesaj şablonları** → **Şablon oluştur**.
+2. Kategori "Hizmet (Utility)", ad `randevu_hatirlatma_v2`, dil Türkçe.
+3. Gövde metnini ve alt bilgiyi `randevu_hatirlatma_v2.json` dosyasındaki gibi yaz; örnek değerleri gir.
+4. "Düğmeler" bölümünde **Hızlı yanıt** türünde üç düğme ekle: Geliyorum, Ertele, İptal (bu sırayla).
+5. Onay gelince Coolify'da bot uygulamasına `REMINDER_TEMPLATE_V2=randevu_hatirlatma_v2` ekle ve yeniden yayınla.
+
+Not: Bu şablon her işletmenin kendi WhatsApp hesabında (WABA) onaylı olmalıdır. Şablonu biz göndermedik; Meta'ya gönderim ve onay sizde.
