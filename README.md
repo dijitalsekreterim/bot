@@ -48,6 +48,8 @@ Panel → **Bildirimler** sayfasından işletme sahibi kendi numarasını girer.
 
 ## Gece yedeği
 
+Yönetimde işletme silmeden önce alınan `silme-oncesi-*.db` kopyaları 30 gün saklanır; daha eskileri gece yedeği sırasında silinir (kayda yalnızca sayı yazılır).
+
 Her gece 03:30'da (İstanbul) veritabanının tutarlı kopyası `VACUUM INTO` ile `/app/data/backups/bot-YYYY-MM-DD.db` dosyasına alınır; en yeni 14 yedek saklanır. Açılışta bugünün yedeği yoksa hemen bir yedek alınır. Yedekler aynı kalıcı depolamada durur; sunucu diski kaybına karşı ara sıra bilgisayarınıza indirin.
 
 ## Panel (işletme sahibi)
@@ -90,6 +92,14 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 - Telefon yazılırsa "Müşteriye WhatsApp bildirimi için bilgi verildi" kutusu zorunludur. Müşteriye otomatik WhatsApp gönderilmez; kayıttan sonra sahibin kendi telefonundan açacağı hazır metinli bir wa.me bağlantısı sunulur.
 - Randevunun kaynağı `appointments.source` sütununda tutulur: boş = bot ya da eski kayıt, `panel`, `simdi`. Sütun eklemelidir, eski kayıtlar değişmez.
 - Kod: `src/hizli.js` (ayrıştırıcı, saf fonksiyon), `src/panel/hizli-page.js` (sayfalar). Testler: `test/hizli.test.js`, `test/hizli-panel.test.js`.
+
+## Akıllı cevaplar (işletmenin kendi bilgilerinden)
+
+- Bot müşterinin "Cumartesi açık mısınız?", "Boya ne kadar sürer / kaç para?", "Otopark var mı?", "Kartla ödeme olur mu?", "Hangi ustalar var?" gibi sorularını **yalnızca** panelde girilen bilgilerle cevaplar. Yapay zekâ ya da dış servis yok; kural tabanlıdır (Türkçe harf katlama, küçük yazım hatası toleransı, eş anlamlılar).
+- Panel → İşletme bilgileri → "Sık sorulan bilgiler": adres tarifi / yakın yer, otopark, ödeme yöntemleri (nakit / kart / IBAN), engelli erişimi, çocuk kabulü, randevusuz kabul, iptal kuralı, kampanyalar ve en fazla 10 ek soru–cevap. Saklama: `businesses.sss_json` (eklemeli sütun).
+- İki konu birden sorulursa iki cevap birleşir. Randevu alırken akış önceliklidir; cevap verilince kaldığı yer korunur.
+- Bilgi girilmemişse ya da soru anlaşılmazsa bot uydurmaz: "Bu konuda bilgim yok, işletmeye iletiyorum 🙏". Soru panelde **Sorular** sekmesine düşer (işletme başına en yeni 50); sahip cevabı tek adımda ek soru olarak ekler. Sahip yeni randevu bildirimlerini açtıysa ve son 24 saatte yazdıysa maskeli müşteri numarasıyla WhatsApp'tan haber alır; pencere dışındaysa şablonla gönderilmez, soru panelde bekler. Soru metni kayda yazılmaz.
+- Kod: `src/sss.js`, `src/panel/sorular-page.js`. Testler: `test/sss.test.js`.
 
 ## Personel
 

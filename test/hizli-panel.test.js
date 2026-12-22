@@ -336,3 +336,48 @@ test("müşteri Geliyorum dediyse panelde işaret görünür", async () => {
     assert.match((await c.get("/panel/randevular?v=liste&g=hafta")).text, /Geliyorum dedi/);
   } finally { await env.close(); }
 });
+
+// ---- Akıllı cevaplar: panel
+const sss = require("../src/sss");
+
+test("işletme bilgilerinde ek alanlar kaydedilir; hatalı ek soru reddedilir", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const g = await c.get("/panel/bilgiler");
+    assert.match(g.text, /Sık sorulan bilgiler/);
+    assert.match(g.text, /name="otopark"/);
+    const r = await c.post("/panel/bilgiler", { otopark: "Arkada ücretsiz otopark", odeme_kart: "1", sss_q_0: "Kına yapıyor musunuz?", sss_a_0: "Evet" });
+    assert.equal(r.status, 303);
+    const x = sss.getExtra(env.db, env.A);
+    assert.equal(x.otopark, "Arkada ücretsiz otopark");
+    assert.equal(x.odeme.kart, true);
+    assert.deepEqual(x.sss, [{ q: "Kına yapıyor musunuz?", a: "Evet" }]);
+    assert.equal(sss.getExtra(env.db, env.B).otopark, "", "başka işletme etkilenmez");
+    const bad = await c.post("/panel/bilgiler", { sss_q_0: "Soru var ama cevap yok" });
+    assert.equal(bad.status, 400);
+  } finally { await env.close(); }
+});
+
+test("cevaplanamayan sorular: listelenir, cevap tek adımda ek soru olur, silinir, başka işletmeninki görünmez", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const q1 = sss.recordQuestion(env.db, env.A, "Evcil hayvan getirebilir miyim?", NOW);
+    const q2 = sss.recordQuestion(env.db, env.A, "Kahve ikram ediyor musunuz?", NOW + 1);
+    const qb = sss.recordQuestion(env.db, env.B, "Gizli B sorusu var mı?", NOW);
+    const l = await c.get("/panel/sorular");
+    assert.match(l.text, /Evcil hayvan/);
+    assert.ok(!l.text.includes("Gizli B sorusu"));
+    const a = await c.post("/panel/sorular/cevapla", { id: String(q1), a: "Küçük evcil hayvanlar gelebilir." });
+    assert.match(a.location, /soru_cevaplandi/);
+    assert.deepEqual(sss.getExtra(env.db, env.A).sss, [{ q: "Evcil hayvan getirebilir miyim?", a: "Küçük evcil hayvanlar gelebilir." }]);
+    await c.post("/panel/sorular/sil", { id: String(q2) });
+    assert.equal(sss.listQuestions(env.db, env.A).length, 0);
+    // başka işletmenin sorusu silinemez / cevaplanamaz
+    await c.post("/panel/sorular/sil", { id: String(qb) });
+    await c.post("/panel/sorular/cevapla", { id: String(qb), a: "x" });
+    assert.equal(sss.listQuestions(env.db, env.B).length, 1);
+    assert.equal(sss.getExtra(env.db, env.B).sss.length, 0);
+  } finally { await env.close(); }
+});

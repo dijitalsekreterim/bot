@@ -66,7 +66,33 @@ function saveInfo(db, businessId, info) {
 }
 
 // ---- Panel sayfası
-function page(ctx, { values, error }) {
+// Akıllı cevaplar için ek bilgiler (src/sss.js): otopark, ödeme, erişim, çocuk, randevusuz, iptal, kampanya, ek sorular
+function extraFields(extra) {
+  const { html, raw } = require("./panel/views");
+  const sss = require("./sss");
+  const ph = {
+    tarif: "Örn. Belediye'nin karşısı, eczanenin yanı",
+    otopark: "Örn. Binanın arkasında ücretsiz otopark var",
+    engelli: "Örn. Giriş katındayız, tekerlekli sandalyeyle girilebilir",
+    cocuk: "Örn. 4 yaş üstü çocuk tıraşı yapıyoruz",
+    randevusuz: "Örn. Boşluk varsa randevusuz da alıyoruz",
+    iptal: "Örn. 2 saat öncesine kadar ücretsiz iptal",
+    kampanya: "Örn. Salı günleri öğrencilere %10 indirim",
+  };
+  const rows = [...extra.sss];
+  while (rows.length < Math.min(sss.MAX_SSS, extra.sss.length + 2)) rows.push({ q: "", a: "" });
+  return html`<h2>Sık sorulan bilgiler</h2>
+<p class="muted">Müşteri bota "otopark var mı?", "kartla ödeme olur mu?" gibi sorular sorduğunda bot yalnızca buraya yazdıklarınızla cevap verir. Boş bıraktığınız konuyu bot uydurmaz, soruyu size iletir.</p>
+${sss.TEXT_FIELDS.map((f) => html`<label for="${f}">${sss.FIELD_LABELS[f]}</label><input id="${f}" type="text" name="${f}" value="${extra[f] || ""}" maxlength="${sss.LIMITS[f]}" placeholder="${ph[f]}">`)}
+<label>Ödeme yöntemleri</label>
+${sss.ODEME.map(([k, label]) => html`<label class="check"><input type="checkbox" name="odeme_${k}" value="1"${raw(extra.odeme[k] ? " checked" : "")}> ${label.charAt(0).toLocaleUpperCase("tr") + label.slice(1)}</label>`)}
+<h2>Ek sorular (en fazla ${sss.MAX_SSS})</h2>
+<p class="muted">Kendi sorunuzu ve cevabını yazın, ör. "Kına yapıyor musunuz?" – "Evet, gelin kınası da yapıyoruz."</p>
+${rows.map((p, i) => html`<div class="card"><label for="sss_q_${i}">Soru ${i + 1}</label><input id="sss_q_${i}" type="text" name="sss_q_${i}" value="${p.q}" maxlength="${sss.LIMITS.q}">
+<label for="sss_a_${i}">Cevap</label><input id="sss_a_${i}" type="text" name="sss_a_${i}" value="${p.a}" maxlength="${sss.LIMITS.a}"></div>`)}`;
+}
+
+function page(ctx, { values, error, extra }) {
   const { html, layout, csrfField } = require("./panel/views");
   const body = html`<h1>İşletme bilgileri</h1>
 <p class="muted">Müşteriler bota adres, telefon ya da işletmenizi sorduğunda bu bilgiler gönderilir. Boş bıraktığınız alanlar için kibar bir mesaj gider.</p>
@@ -84,20 +110,25 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}
 <p class="muted">Girerseniz randevudan birkaç saat sonra müşteriye Google'da yorum yazması için nazik bir mesaj gönderilir. Bağlantıyı Google İşletme Profili'nizde "Yorum iste" / "Yorum formunu paylaş" bölümünden alabilirsiniz.</p>
 <label for="about">Hakkında (en fazla ${LIMITS.about} karakter)</label>
 <textarea id="about" name="about" maxlength="${LIMITS.about}" rows="4">${values.about || ""}</textarea>
-<button class="btn block" type="submit">Kaydet</button></form>`;
+${extraFields(extra || require("./sss").emptyExtra())}
+<button class="btn block" type="submit">Kaydet</button></form>
+<p><a href="/panel/sorular">Botun cevaplayamadığı sorular →</a></p>`;
   return layout({ ...ctx, active: "bilgiler" }, "İşletme bilgileri", body);
 }
 
 // Router'dan çağrılır (CSRF router'da kontrol edilir)
 function handle(r, ctx, { db, method, body, url }) {
   const bid = ctx.business.id;
+  const sss = require("./sss");
   if (method === "GET") {
     const flash = url.searchParams.get("m") === "kaydedildi" ? { type: "ok", text: "İşletme bilgileri kaydedildi." } : ctx.flash;
-    return r.send(200, page({ ...ctx, flash }, { values: getInfo(db, bid) }));
+    return r.send(200, page({ ...ctx, flash }, { values: getInfo(db, bid), extra: sss.getExtra(db, bid) }));
   }
   const v = validate(body);
-  if (v.error) return r.send(400, page({ ...ctx, flash: null }, v));
+  const x = sss.validateExtra(body);
+  if (v.error || x.error) return r.send(400, page({ ...ctx, flash: null }, { values: v.values, error: v.error || x.error, extra: x.extra }));
   saveInfo(db, bid, v.info);
+  sss.saveExtra(db, bid, x.extra);
   return r.redirect("/panel/bilgiler?m=kaydedildi");
 }
 

@@ -115,3 +115,21 @@ test("BACKUP_DIR yoksa varsayılan klasör DB_PATH'in yanındaki backups", () =>
   assert.equal(backup.resolveDir("/app/data/bot.db", {}), "/app/data/backups");
   assert.equal(backup.resolveDir("/app/data/bot.db", { BACKUP_DIR: "/yedek" }), "/yedek");
 });
+
+test("silme öncesi kopyaları 30 gün saklanır, gece yedeğinde silinir; kayda yalnızca sayı yazılır", () => {
+  const e = setup();
+  try {
+    fs.mkdirSync(e.out, { recursive: true });
+    const old = "silme-oncesi-20261101-1015-7.db";
+    const fresh = "silme-oncesi-20261215-0900-8.db";
+    for (const f of [old, fresh, "silme-oncesi-notlar.txt"]) fs.writeFileSync(path.join(e.out, f), "x");
+    backup.runBackup(e.db, { dbPath: e.dbPath, dir: e.out, nowMs: localToMs(2026, 12, 22, "03:30"), log: e.log });
+    assert.ok(!fs.existsSync(path.join(e.out, old)));
+    assert.ok(fs.existsSync(path.join(e.out, fresh)));
+    assert.ok(fs.existsSync(path.join(e.out, "silme-oncesi-notlar.txt")));
+    assert.match(e.logs.join("\n"), /silinen eski silme öncesi kopyası: 1/);
+    assert.ok(!e.logs.join("\n").includes(old), "dosya adı kayda yazılmaz");
+  } finally {
+    e.cleanup();
+  }
+});

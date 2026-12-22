@@ -26,6 +26,7 @@ const rehber = require("../rehber");
 const takvi = require("../takvi");
 const { createHizliPage } = require("./hizli-page");
 const katilim = require("../katilim");
+const sorularPage = require("./sorular-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
@@ -63,6 +64,8 @@ const FLASH = {
   iptal_gecmis: "Başlama saati geçmiş randevular iptal edilemez.",
   eklendi: "Randevu eklendi.",
   katilim: "Kaydedildi.",
+  soru_cevaplandi: "Cevap eklendi. Bot bu soruyu artık biliyor.",
+  soru_silindi: "Soru silindi.",
   katilim_yok: "Bu randevu işaretlenemedi (henüz başlamamış ya da iptal edilmiş olabilir).",
   simdi_geldi: "Randevusuz gelen müşteri takvime şu andan başlayarak eklendi.",
   hizmet_eklendi: "Hizmet eklendi.",
@@ -389,6 +392,7 @@ function createPanel(db, opts = {}) {
     }
 
     if (path === "/panel/bilgiler") return bizinfo.handle(r, ctx, { db, method, body, url });
+    if (path === "/panel/sorular" || path === "/panel/sorular/cevapla" || path === "/panel/sorular/sil") return sorularPage.handle(r, ctx, { db, path, method, body });
     if (path === "/panel/bildirimler" || path === "/panel/bildirimler/test") return notifyPage.handle(r, ctx, { db, path, method, body, url, t });
 
     if (path === "/panel/personel" || path.startsWith("/panel/personel/")) {

@@ -100,6 +100,7 @@ const TABS = [
   ["saatler", "/panel/saatler", "Çalışma saatleri"],
   ["bildirimler", "/panel/bildirimler", "Bildirimler"],
   ["bilgiler", "/panel/bilgiler", "İşletme bilgileri"],
+  ["sorular", "/panel/sorular", "Sorular"],
   ["ayarlar", "/panel/ayarlar", "Ayarlar"],
 ];
 
