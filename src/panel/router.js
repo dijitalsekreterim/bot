@@ -27,6 +27,7 @@ const takvi = require("../takvi");
 const { createHizliPage } = require("./hizli-page");
 const katilim = require("../katilim");
 const sorularPage = require("./sorular-page");
+const raporPage = require("./rapor-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
@@ -64,6 +65,11 @@ const FLASH = {
   iptal_gecmis: "Başlama saati geçmiş randevular iptal edilemez.",
   eklendi: "Randevu eklendi.",
   katilim: "Kaydedildi.",
+  kart: "Müşteri kartı kaydedildi.",
+  odeme: "Ödeme kasaya kaydedildi.",
+  odeme_hata: "Tutar ya da ödeme yöntemi geçersiz. Örn. 400 ya da 450,50 yazın ve bir yöntem seçin.",
+  odeme_yok: "Bu randevuya ödeme girilemez (henüz başlamamış ya da iptal edilmiş).",
+  prim: "Prim yüzdeleri kaydedildi.",
   soru_cevaplandi: "Cevap eklendi. Bot bu soruyu artık biliyor.",
   soru_silindi: "Soru silindi.",
   katilim_yok: "Bu randevu işaretlenemedi (henüz başlamamış ya da iptal edilmiş olabilir).",
@@ -77,7 +83,7 @@ const FLASH = {
 };
 
 Object.assign(FLASH, YON_FLASH, staffPage.FLASH);
-const FLASH_WARN = new Set(["katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
+const FLASH_WARN = new Set(["odeme_hata", "odeme_yok", "katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları
@@ -359,7 +365,7 @@ function createPanel(db, opts = {}) {
     if ((mm = /^\/panel\/randevular\/(\d{1,12})$/.exec(path)) && method === "GET") {
       const appt = pdb.getAppointment(db, bid, Number(mm[1]));
       if (!appt) return r.send(404, views.messagePage("Bulunamadı", "Bu randevu bulunamadı.", { href: "/panel/randevular", label: "Randevulara dön" }));
-      return r.send(200, views.detailPage(ctx, { appt, nowMs: t, noShows: katilim.noShowCount(db, bid, appt.customer_phone) }));
+      return r.send(200, views.detailPage(ctx, { appt, nowMs: t, noShows: katilim.noShowCount(db, bid, appt.customer_phone), extra: raporPage.detailExtra(ctx, { db, appt, nowMs: t }) }));
     }
     // Geldi / Gelmedi (tek dokunuş): yalnızca başlamış, onaylı ve bu işletmeye ait randevu
     if ((mm = /^\/panel\/randevular\/(\d{1,12})\/(geldi|gelmedi)$/.exec(path)) && method === "POST") {
@@ -391,6 +397,10 @@ function createPanel(db, opts = {}) {
       return r.redirect(`/panel/randevular?m=${ok ? "iptal_bildirildi" : "iptal_bildirilemedi"}`);
     }
 
+    if (raporPage.PATHS.test(path)) {
+      const done = raporPage.handle(r, ctx, { db, path, method, body, url, t });
+      if (done !== null) return done;
+    }
     if (path === "/panel/bilgiler") return bizinfo.handle(r, ctx, { db, method, body, url });
     if (path === "/panel/sorular" || path === "/panel/sorular/cevapla" || path === "/panel/sorular/sil") return sorularPage.handle(r, ctx, { db, path, method, body });
     if (path === "/panel/bildirimler" || path === "/panel/bildirimler/test") return notifyPage.handle(r, ctx, { db, path, method, body, url, t });

@@ -101,6 +101,14 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 - Bilgi girilmemişse ya da soru anlaşılmazsa bot uydurmaz: "Bu konuda bilgim yok, işletmeye iletiyorum 🙏". Soru panelde **Sorular** sekmesine düşer (işletme başına en yeni 50); sahip cevabı tek adımda ek soru olarak ekler. Sahip yeni randevu bildirimlerini açtıysa ve son 24 saatte yazdıysa maskeli müşteri numarasıyla WhatsApp'tan haber alır; pencere dışındaysa şablonla gönderilmez, soru panelde bekler. Soru metni kayda yazılmaz.
 - Kod: `src/sss.js`, `src/panel/sorular-page.js`. Testler: `test/sss.test.js`.
 
+## Müşteri kartı, kasa, gün sonu ve istatistik (panel)
+
+- **Müşteri kartı** (Müşteriler sekmesi ya da randevu ayrıntısındaki "Müşteri kartını aç"): ad, maskeli telefon, ziyaret sayısı, son ziyaret, toplam harcama, gelmeme sayısı, etiketler (VIP vb.), not ve saç/güzellik işletmelerinde "Boya / formül notu". "Aynısını tekrar ekle" son randevunun hizmet ve personeliyle formu doldurur; "WhatsApp'tan yaz" sahibin kendi telefonundan wa.me açar. Sağlık bilgisi alanı yoktur; not kutusunun altında sağlık bilgisi yazılmaması hatırlatılır.
+- **Kasa:** Başlamış randevunun ayrıntısında "Ödeme al": tutar (hizmet fiyatından hazır gelir), Nakit / Kart / Havale, isteğe bağlı ek ürün satırı. Ödeme alınınca randevu "Geldi" sayılır. Tutarlar kuruş olarak saklanır.
+- **Gün sonu:** Toplam, ödeme yöntemine ve personele göre dağılım, personel prim yüzdesi girildiyse tahmini prim. "Excel için indir (CSV)" (noktalı virgüllü, telefon içermez, formül enjeksiyonuna karşı kaçışlı).
+- **İstatistik:** Bugün / bu hafta / bu ay: doluluk %, beklenen ciro (hizmet fiyatlarından), gerçekleşen ciro (kasa), gün × saat yoğunluk tablosu, en çok yapılan hizmetler, sadık müşteriler, gelmeme oranı, randevunun kaynağı (bot / panel / şimdi geldi).
+- Veritabanı (eklemeli): `customer_cards`, `payments` tabloları, `staff.prim_yuzde`. Kod: `src/kasa.js`, `src/panel/rapor-page.js`.
+
 ## Personel
 
 Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı kısa açıklama (ör. "Kadın saç"), aktif/pasif, yapabildiği hizmetler (hiçbiri seçilmezse tüm hizmetler), kendi çalışma saatleri (yoksa işletme saatleri; işletme saatlerinin dışına taşamaz, eski kayıtlar da boş saat hesabında işletme saatleriyle kırpılır), haftalık izin günü ve izinli tarihler.

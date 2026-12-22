@@ -381,3 +381,70 @@ test("cevaplanamayan sorular: listelenir, cevap tek adımda ek soru olur, silini
     assert.equal(sss.getExtra(env.db, env.B).sss.length, 0);
   } finally { await env.close(); }
 });
+
+// ---- Müşteri kartı, kasa, gün sonu, istatistik (panel)
+test("kasa: başlamış randevuda ödeme alınır, gün sonu ve CSV; başka işletmede ve gelecekte olmaz", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const s = svc(env, env.A, "Saç kesimi");
+    const sb = svc(env, env.B, "Saç kesimi");
+    const past = localToMs(2026, 12, 21, "09:00");
+    const id = db_.bookAppointment(env.db, { businessId: env.A, serviceId: s.id, phone: "905550000001", name: "Kemal", startMs: past, endMs: past + 30 * 60000, nowMs: past - 86400000 });
+    const bid = db_.bookAppointment(env.db, { businessId: env.B, serviceId: sb.id, phone: "905550000002", name: "Y", startMs: past, endMs: past + 30 * 60000, nowMs: past - 86400000 });
+    const d = await c.get(`/panel/randevular/${id}`);
+    assert.match(d.text, /Ödeme al/);
+    assert.match(d.text, /name="amount" value="300"/, "hizmet fiyatı hazır gelir");
+    const r = await c.post(`/panel/randevular/${id}/odeme`, { amount: "300", method: "kart", extra_text: "Jöle", extra_amount: "50" });
+    assert.match(r.location, /m=odeme$/);
+    assert.equal(env.db.prepare("SELECT attendance FROM appointments WHERE id = ?").get(id).attendance, "geldi");
+    assert.match((await c.post(`/panel/randevular/${id}/odeme`, { amount: "x", method: "kart" })).location, /odeme_hata/);
+    assert.match((await c.post(`/panel/randevular/${bid}/odeme`, { amount: "100", method: "nakit" })).location, /odeme_yok/);
+    const g = await c.get("/panel/gun-sonu?d=2026-12-21");
+    assert.match(g.text, /350 TL/);
+    const csv = await c.get("/panel/gun-sonu.csv?d=2026-12-21");
+    assert.equal(csv.status, 200);
+    assert.match(csv.text, /Kemal;Saç kesimi;;300,00;kart;Jöle;50,00/);
+    assert.ok(!csv.text.includes(" Y;"), "başka işletmenin kaydı yok");
+  } finally { await env.close(); }
+});
+
+test("müşteri kartı: özet, maskeli telefon, not kaydı, sağlık alanı yok, başka işletmenin müşterisi açılmaz", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const s = svc(env, env.A, "Saç kesimi");
+    const sb = svc(env, env.B, "Saç kesimi");
+    const past = localToMs(2026, 12, 20, "11:00");
+    db_.bookAppointment(env.db, { businessId: env.A, serviceId: s.id, phone: "905551234567", name: "Kemal", startMs: past, endMs: past + 30 * 60000, nowMs: past - 86400000 });
+    db_.bookAppointment(env.db, { businessId: env.B, serviceId: sb.id, phone: "905559998877", name: "Gizli", startMs: past, endMs: past + 30 * 60000, nowMs: past - 86400000 });
+    const l = await c.get("/panel/musteriler");
+    assert.match(l.text, /Kemal/);
+    assert.ok(!l.text.includes("Gizli"));
+    const k = await c.get("/panel/musteri?k=905551234567");
+    assert.equal(k.status, 200);
+    assert.match(k.text, /90555\*\*\*\*\*67/);
+    assert.ok(!/>[^<]*905551234567[^<]*</.test(k.text), "tam numara sayfada metin olarak görünmez");
+    assert.match(k.text, /Aynısını tekrar ekle/);
+    assert.match(k.text, /wa\.me\/905551234567/);
+    assert.match(k.text, /Boya \/ formül notu/);
+    assert.ok(!/name="(saglik|alerji|ilac|hastalik)"/.test(k.text), "sağlık alanı yok");
+    const sv = await c.post("/panel/musteri", { k: "905551234567", tags: "VIP", notes: "Kısa keser", formula: "7.1" });
+    assert.match(sv.location, /m=kart/);
+    assert.deepEqual(require("../src/kasa").getCard(env.db, env.A, "905551234567"), { notes: "Kısa keser", tags: "VIP", formula: "7.1" });
+    assert.equal((await c.get("/panel/musteri?k=905559998877")).status, 404);
+  } finally { await env.close(); }
+});
+
+test("istatistik sayfası açılır ve aralık seçilir", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    for (const a of ["gun", "hafta", "ay"]) {
+      const r = await c.get(`/panel/istatistik?a=${a}`);
+      assert.equal(r.status, 200);
+      assert.match(r.text, /Doluluk/);
+      assert.match(r.text, /En yoğun saatler/);
+    }
+  } finally { await env.close(); }
+});
