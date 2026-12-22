@@ -13,6 +13,7 @@ const occupancy = require("./occupancy");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate, fmtDateShort } = require("./time");
 const notify = require("./notify");
 const katilim = require("./katilim");
+const sss = require("./sss");
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 const FAQ_HINT = "Randevu için 'randevu' yazabilirsiniz.";
@@ -183,6 +184,9 @@ function handle(db, { business, phone, name, text, replyId = null, nowMs }) {
 // ---- Her durumda anlaşılan niyetler. Hiçbiri yoksa null (çağıran kendi sorusunu tekrarlar).
 function globalIntents(ctx, { allowBookingCues = false } = {}) {
   const { I } = ctx;
+  const smart = smartAnswer(ctx);
+  // "İptal ücreti var mı?" gibi kural sorusu mevcut randevunun iptali değildir
+  if (I.cancel && !I.existing && sss.isPolicyQuestion(ctx.k)) return smart.answers.length ? smartReply(ctx, smart.answers) : unanswered(ctx);
   if (I.cancel) {
     // Randevu alırken "iptal/vazgeç": işlemi bırak. "Randevumu iptal..." ya da menüden: mevcut randevu iptali.
     if (BOOKING_STATES.has(ctx.state) && !I.existing && !I.reschedule) {
@@ -191,6 +195,12 @@ function globalIntents(ctx, { allowBookingCues = false } = {}) {
     return startCancel(ctx, I.reschedule ? "Randevunuzu değiştirmek için önce mevcut randevuyu iptal edip yeni randevu alabilirsiniz.\n\n" : "");
   }
   if (I.mine) return listMine(ctx);
+  // İşletmenin kendi bilgilerinden cevap (akıllı cevaplar); randevu isteği varsa randevu önceliklidir
+  if (!I.book && (smart.answers.length || smart.missing.length)) {
+    const rest = I.faq.filter((kind) => !smart.covers.has(kind));
+    if (smart.answers.length) return rest.length ? faq(ctx, smart.answers) : smartReply(ctx, smart.answers);
+    return rest.length ? faq(ctx) : unanswered(ctx);
+  }
   if (I.faq.length && !I.book) return faq(ctx);
   if (I.book) return bookFromText(ctx);
   if (allowBookingCues) {
@@ -205,7 +215,35 @@ function globalIntents(ctx, { allowBookingCues = false } = {}) {
   return null;
 }
 
-function faq(ctx) {
+function smartAnswer(ctx) {
+  if (!ctx.k) return { answers: [], covers: new Set(), missing: [] };
+  return sss.answer(ctx.k, {
+    business: ctx.business,
+    services: db_.getServices(ctx.db, ctx.business.id),
+    staff: staffMod.listStaff(ctx.db, ctx.business.id, { activeOnly: true }),
+    extra: sss.getExtra(ctx.db, ctx.business.id),
+    nowMs: ctx.nowMs,
+  });
+}
+
+// Akıllı cevap: menüdeyse "Randevu al / Menü" düğmeleriyle; randevu alırken kaldığı yer korunur
+function smartReply(ctx, texts, hintOverride = null) {
+  const inMenu = ctx.state === S.MENU || !ctx.state;
+  const hint = hintOverride || (inMenu ? FAQ_HINT : "Kaldığımız yerden devam etmek için seçiminizi yazabilirsiniz.");
+  const body = `${texts.join("\n\n")}\n\n${hint}`;
+  if (inMenu) return show(ctx, S.MENU, {}, buttonsReply(body, BACK_BUTTONS));
+  ctx.save(ctx.state, ctx.data);
+  return [body];
+}
+
+// Bilgisi olmayan soru: uydurmaz; soru işletmenin panelindeki listeye yazılır, mümkünse sahibe haber verilir
+function unanswered(ctx) {
+  const qid = sss.recordQuestion(ctx.db, ctx.business.id, ctx.msg.text, ctx.nowMs);
+  if (qid) notify.emitQuestion(ctx.db, { businessId: ctx.business.id, questionId: qid, customerKey: ctx.phone, nowMs: ctx.nowMs });
+  return smartReply(ctx, ["Bu konuda bilgim yok, işletmeye iletiyorum 🙏"]);
+}
+
+function faq(ctx, extraTexts = []) {
   const services = db_.getServices(ctx.db, ctx.business.id);
   const hint = ctx.state === S.MENU || !ctx.state ? FAQ_HINT : "Kaldığımız yerden devam etmek için seçiminizi yazabilirsiniz.";
   if (ctx.state === S.MENU) ctx.save(S.MENU);
@@ -215,9 +253,10 @@ function faq(ctx) {
   const mapsUrl = nlu.mapsUrlOf(ctx.business);
   const reviewUrl = nlu.reviewUrlOf(ctx.business);
   const ctas = [];
-  const texts = [];
+  const texts = [...extraTexts];
+  const tarif = sss.getExtra(ctx.db, ctx.business.id).tarif;
   for (const kind of ctx.I.faq) {
-    if (kind === "address" && mapsUrl) ctas.push({ body: nlu.addressBody(ctx.business), button: nlu.MAPS_BUTTON, url: mapsUrl });
+    if (kind === "address" && mapsUrl) ctas.push({ body: nlu.addressBody(ctx.business) + (tarif ? `\n🧭 ${tarif}` : ""), button: nlu.MAPS_BUTTON, url: mapsUrl });
     else if (kind === "review" && reviewUrl) ctas.push({ body: nlu.REVIEW_BODY, button: nlu.REVIEW_BUTTON, url: reviewUrl });
     else {
       const a = nlu.faqAnswer(kind, ctx.business, services);
@@ -255,8 +294,9 @@ function onMenu(ctx) {
   return unknown(ctx);
 }
 
-// Anlaşılamayan mesaj: ilkinde menü, art arda gelirse kısa ipucu
+// Anlaşılamayan mesaj: soruysa işletmeye iletilir; değilse ilkinde menü, art arda gelirse kısa ipucu
 function unknown(ctx) {
+  if (sss.isQuestion(ctx.msg.text)) return unanswered(ctx);
   const count = (ctx.state === S.MENU && ctx.data.unk) || 0;
   const body =
     count >= 1

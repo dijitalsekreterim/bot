@@ -4,7 +4,7 @@
 // Hiçbir hata süreci düşürmez; :memory: veritabanlarında çalışmaz.
 const fs = require("fs");
 const path = require("path");
-const { localParts } = require("./time");
+const { localParts, localToMs } = require("./time");
 
 const KEEP = 14;
 const RUN_AT = { hour: 3, minute: 30 };
@@ -37,8 +37,28 @@ function prune(dir, keep = KEEP) {
   return removed;
 }
 
+// İşletme silme öncesi alınan kopyalar 30 gün saklanır, sonra gece yedeği sırasında silinir (KVKK: gereğinden uzun tutulmaz).
+const DELETION_KEEP_DAYS = 30;
+const DELETION_RE = /^silme-oncesi-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})-[0-9A-Za-z-]+\.db$/;
+function pruneDeletionBackups(dir, nowMs, days = DELETION_KEEP_DAYS) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const removed = [];
+  for (const f of names) {
+    const m = DELETION_RE.exec(f);
+    if (!m) continue;
+    const at = localToMs(+m[1], +m[2], +m[3], `${m[4]}:${m[5]}`);
+    if (!(nowMs - at > days * 24 * 60 * 60 * 1000)) continue;
+    try {
+      fs.unlinkSync(path.join(dir, f));
+      removed.push(f);
+    } catch {}
+  }
+  return removed;
+}
+
 // Adlandırılmış anlık kopya (ör. silme öncesi): <dir>/<label>-YYYYMMDD-HHMM-<suffix>.db, İstanbul saatiyle.
-// Eski yedek temizliği (prune) yalnızca gece yedeklerine dokunur; bu dosyalar silinmez.
+// Eski yedek temizliği (prune) yalnızca gece yedeklerine dokunur; silme öncesi kopyaları pruneDeletionBackups 30 gün sonra siler.
 function snapshot(db, { dbPath = defaultDbPath(), dir, nowMs = Date.now(), label, suffix }) {
   if (!dbPath || dbPath === ":memory:" || String(dbPath).startsWith("file::memory:")) return { ok: false, skipped: "memory" };
   if (!/^[a-z0-9-]+$/.test(label) || !/^[0-9A-Za-z-]+$/.test(String(suffix))) return { ok: false, error: "geçersiz ad" };
@@ -71,8 +91,9 @@ function runBackup(db, { dbPath = defaultDbPath(), dir, nowMs = Date.now(), keep
     db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
     fs.renameSync(tmp, file);
     const removed = prune(dir, keep);
+    const removedDeletion = pruneDeletionBackups(dir, nowMs);
     const size = fs.statSync(file).size;
-    log(`Yedek alındı: ${path.basename(file)} (${Math.round(size / 1024)} KB)${removed.length ? `, silinen eski yedek: ${removed.length}` : ""}`);
+    log(`Yedek alındı: ${path.basename(file)} (${Math.round(size / 1024)} KB)${removed.length ? `, silinen eski yedek: ${removed.length}` : ""}${removedDeletion.length ? `, silinen eski silme öncesi kopyası: ${removedDeletion.length}` : ""}`);
     return { ok: true, file, removed };
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch {}
@@ -135,4 +156,4 @@ function start(db, opts = {}) {
   return s;
 }
 
-module.exports = { snapshot, runBackup, prune, createScheduler, start, resolveDir, fileFor, KEEP };
+module.exports = { snapshot, runBackup, prune, pruneDeletionBackups, DELETION_KEEP_DAYS, createScheduler, start, resolveDir, fileFor, KEEP };
