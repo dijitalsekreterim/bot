@@ -88,6 +88,8 @@ ul.list{list-style:none;margin:0;padding:0}
 .auth .brand{display:block;text-align:center;font-size:26px;margin-bottom:16px}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
 @media (min-width:640px){main{padding:20px}}
+.quick .qrow{display:flex;gap:8px}.quick .qrow input{flex:1;min-width:0}.quick .qrow .btn{min-height:44px}
+.quick .hint{margin:6px 0 0;font-size:14px}.quick .walkin{margin-top:12px;min-height:48px;font-size:17px}
 `;
 
 const TABS = [
@@ -147,6 +149,15 @@ function takviHelp(ctx) {
 // Tur yapılandırması (veri olarak), maskot şablonu ve betik
 const takviTour = (r) =>
   html`<div id="takvi-rehber" hidden data-config="${JSON.stringify(r.config)}"></div><template id="takvi-svg">${takviSvg({ pose: "wave", hands: true, size: 88 })}</template><script src="/panel/static/rehber.js" defer></script>`;
+
+// Randevular sayfasının üstünde: tek cümleyle randevu kutusu ve "Şimdi geldi" düğmesi (JavaScript gerekmez)
+function quickBox(ctx) {
+  return html`<form class="card quick" method="post" action="/panel/hizli">${csrfField(ctx.csrf)}
+<label for="hizli-q">Tek cümleyle randevu</label>
+<div class="qrow"><input id="hizli-q" type="text" name="q" maxlength="200" placeholder="Örn. Ali yarın 15:00 saç kesimi Ahmet" autocomplete="off" enterkeyhint="send" aria-describedby="hizli-ipucu"><button class="btn" type="submit">Ekle</button></div>
+<p class="muted hint" id="hizli-ipucu">🎤 Klavyedeki mikrofonla söyleyebilirsiniz. Kaydetmeden önce size gösteririm.</p>
+<a class="btn accent block walkin" href="/panel/simdi-geldi">＋ Şimdi geldi</a></form>`;
+}
 
 // Giriş yapmış kullanıcı sayfası
 function layout(ctx, title, body) {
@@ -234,7 +245,7 @@ function apptItem(a, nowMs) {
 function appointmentsPage(ctx, { filter, groups, counts, nowMs, staff = [], staffId = null, toggle = "" }) {
   const pq = staffId != null ? `&p=${staffId}` : "";
   const body = html`<h1>Randevular</h1>
-<div class="stats"><div class="stat"><b>${counts.today}</b><span>Bugün</span></div><div class="stat"><b>${counts.week}</b><span>Bu hafta</span></div></div>
+${quickBox(ctx)}<div class="stats"><div class="stat"><b>${counts.today}</b><span>Bugün</span></div><div class="stat"><b>${counts.week}</b><span>Bu hafta</span></div></div>
 ${toggle}<div class="filters">${FILTERS.map(([k, label]) => html`<a href="/panel/randevular?g=${k}${pq}"${raw(k === filter ? ' class="on"' : "")}>${label}</a>`)}</div>
 ${staff.length
   ? html`<div class="filters"><a href="/panel/randevular?g=${filter}"${raw(staffId == null ? ' class="on"' : "")}>Tüm personel</a>${staff.map(
@@ -426,6 +437,7 @@ module.exports = {
   layout,
   authLayout,
   csrfField,
+  quickBox,
   GUNLER,
   DAY_ORDER,
   messagePage,

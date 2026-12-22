@@ -4,7 +4,7 @@
 const staffMod = require("../staff");
 const occupancy = require("../occupancy");
 const pdb = require("./db");
-const { html, raw, layout } = require("./views");
+const { html, raw, layout, quickBox } = require("./views");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime } = require("../time");
 
 const ROW_MIN = 5; // ızgaranın en küçük satırı (dk): randevu kutuları dakika hassasiyetiyle yerleşir
@@ -214,7 +214,7 @@ function calendarPage(ctx, cal, { counts, canAdd = true }) {
   const title = cal.n === 1 ? `${fl.name} ${fl.date}` : `${fl.date} – ${ll.date}`;
   const dq = `&k=${cal.view}&d=${isoOf(cal.first)}`;
   const body = html`${CAL_CSS}<h1>Randevular</h1>
-<div class="stats"><div class="stat"><b>${counts.today}</b><span>Bugün</span></div><div class="stat"><b>${counts.week}</b><span>Bu hafta</span></div></div>
+${quickBox(ctx)}<div class="stats"><div class="stat"><b>${counts.today}</b><span>Bugün</span></div><div class="stat"><b>${counts.week}</b><span>Bu hafta</span></div></div>
 ${viewToggle(cal.view, pq)}
 <div class="nav"><a class="btn ghost sm" href="${nav(cal.first - step)}">← ${cal.view === "gun" ? "Önceki gün" : "Önceki hafta"}</a>
 <a class="btn ghost sm" href="/panel/randevular?v=takvim&k=${cal.view}${pq}">Bugün</a>

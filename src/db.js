@@ -76,6 +76,7 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data",
   `);
   staff.migrate(db); // personel tabloları ve randevulara staff_id sütunu (eklemeli)
   occupancy.migrate(db); // kapasite, bekleme süreli hizmet, hazırlık süresi sütunları (eklemeli)
+  require("./hizli").migrate(db); // randevunun kaynağı (bot / panel / şimdi geldi) sütunu (eklemeli)
   return db;
 }
 
