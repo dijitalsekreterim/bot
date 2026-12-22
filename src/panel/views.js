@@ -101,6 +101,9 @@ const TABS = [
   ["bildirimler", "/panel/bildirimler", "Bildirimler"],
   ["bilgiler", "/panel/bilgiler", "İşletme bilgileri"],
   ["sorular", "/panel/sorular", "Sorular"],
+  ["musteriler", "/panel/musteriler", "Müşteriler"],
+  ["kasa", "/panel/gun-sonu", "Gün sonu"],
+  ["istatistik", "/panel/istatistik", "İstatistik"],
   ["ayarlar", "/panel/ayarlar", "Ayarlar"],
 ];
 
@@ -273,7 +276,7 @@ ${groups.length
 }
 
 // Randevu ayrıntısı (takvimde kutuya dokununca); iptal edilebiliyorsa mevcut iptal ekranına bağlantı
-function detailPage(ctx, { appt, nowMs, noShows = 0 }) {
+function detailPage(ctx, { appt, nowMs, noShows = 0, extra = "" }) {
   const canCancel = appt.status === "confirmed" && appt.start_ms > nowMs;
   const att = attendanceButtons(appt, nowMs, ctx.csrf);
   const body = html`<h1>Randevu</h1>
@@ -281,6 +284,7 @@ function detailPage(ctx, { appt, nowMs, noShows = 0 }) {
 ${appt.customer_name || appt.known_name || "İsimsiz müşteri"} · <span class="muted">${phoneLabel(appt)}</span></p>
 ${noShows > 0 ? html`<p class="muted">Bu müşteri ${noShows} randevuya gelmedi olarak işaretli.${noShows >= 2 ? " Yeni randevusunda bot ek onay ister." : ""}</p>` : ""}
 ${att ? html`<p><b>Müşteri geldi mi?</b><br>${att}</p>` : ""}
+${extra}
 <div class="actions">${canCancel ? html`<a class="btn danger" href="/panel/randevular/${appt.id}/iptal">İptal et</a>` : ""}<a class="btn ghost" href="/panel/randevular">Randevulara dön</a></div></div>`;
   return layout({ ...ctx, active: "randevular" }, "Randevu", body);
 }
