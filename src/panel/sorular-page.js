@@ -1,15 +1,27 @@
 // Panel: botun cevaplayamadığı sorular (/panel/sorular). Sahip cevabı tek adımda "ek soru" olarak ekler;
 // bot bir sonraki benzer soruda bu cevabı verir. Her sorgu giriş yapan işletmeyle sınırlıdır.
 const sss = require("../sss");
-const { html, layout, csrfField, takviEmpty } = require("./views");
+const { html, raw, layout, csrfField, takviEmpty } = require("./views");
 const { fmtDate, fmtTime } = require("../time");
 const { clean, intIn } = require("./forms");
+const ai = require("../yapay-zeka");
 
-function listPage(ctx, { questions, extra, error }) {
+// Yapay zekâ açma kutusu: yalnızca sunucuda AI_ENABLED ve anahtar varsa görünür (varsayılan kapalı)
+function aiBox(ctx, db, t) {
+  if (!ai.globallyEnabled()) return "";
+  const on = Number(ctx.business.ai_on) === 1;
+  return html`<form class="card" method="post" action="/panel/sorular/yapay-zeka">${csrfField(ctx.csrf)}
+<label class="check"><input type="checkbox" name="on" value="1"${raw(on ? " checked" : "")}> Yapay zekâ ile akıcı cevap (deneme)</label>
+<p class="muted">Bot, sorulara yalnızca İşletme bilgileri ve bu sayfadaki cevaplarınızla daha doğal cevap verir. Bilgi yoksa uydurmaz, soru yine buraya düşer. Randevu alma, iptal ve değiştirme her zaman eskisi gibi çalışır. Müşterinin telefonu ve adı gönderilmez; mesajdaki telefon, e-posta, kimlik ve kart numaraları gizlenir.${on ? ` Bugün ${ai.usageToday(db, ctx.business.id, t)} / ${ai.dailyLimit()} cevap.` : ""}</p>
+<button class="btn sm" type="submit">Kaydet</button></form>`;
+}
+
+function listPage(ctx, { questions, extra, error, aiHtml = "" }) {
   const full = extra.sss.length >= sss.MAX_SSS;
   const body = html`<h1>Cevaplanamayan sorular</h1>
 <p class="muted">Müşterilerin bota sorduğu ama bilgisini girmediğiniz sorular (en yeni ${sss.MAX_QUESTIONS} tanesi). Cevabı yazıp eklediğinizde bot bir dahakine bilir.</p>
 ${error ? html`<div class="flash err">${error}</div>` : ""}
+${aiHtml}
 ${full ? html`<div class="flash err">Ek soru sınırı (${sss.MAX_SSS}) doldu. Yeni cevap eklemek için <a href="/panel/bilgiler">İşletme bilgileri</a> sayfasından eski bir soruyu silin.</div>` : ""}
 ${questions.length
   ? questions.map((q) => html`<div class="card"><p><b>"${q.question}"</b><br><span class="muted">${fmtDate(q.created_ms)} ${fmtTime(q.created_ms)}</span></p>
@@ -22,11 +34,16 @@ ${full ? "" : html`<form method="post" action="/panel/sorular/cevapla">${csrfFie
   return layout({ ...ctx, active: "sorular" }, "Cevaplanamayan sorular", body);
 }
 
-function handle(r, ctx, { db, path, method, body }) {
+function handle(r, ctx, { db, path, method, body, t = Date.now() }) {
   const bid = ctx.business.id;
-  const show = (status, error) => r.send(status, listPage(ctx, { questions: sss.listQuestions(db, bid), extra: sss.getExtra(db, bid), error }));
+  const show = (status, error) => r.send(status, listPage(ctx, { questions: sss.listQuestions(db, bid), extra: sss.getExtra(db, bid), error, aiHtml: aiBox(ctx, db, t) }));
   if (path === "/panel/sorular" && method === "GET") return show(200);
   if (method !== "POST") return r.redirect("/panel/sorular");
+  if (path === "/panel/sorular/yapay-zeka") {
+    if (!ai.globallyEnabled()) return r.redirect("/panel/sorular");
+    ai.setEnabled(db, bid, body.on === "1");
+    return r.redirect("/panel/sorular?m=yapay_zeka");
+  }
   const id = intIn(body.id, 1, 1e12);
   const q = id && sss.getQuestion(db, bid, id);
   if (!q) return r.redirect("/panel/sorular");

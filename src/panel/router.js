@@ -85,6 +85,7 @@ const FLASH = {
   hizmet_durum: "Hizmet durumu güncellendi.",
   saatler: "Çalışma saatleri kaydedildi.",
   ayarlar: "Ayarlar kaydedildi.",
+  yapay_zeka: "Yapay zekâ ayarı kaydedildi.",
   sifre: "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.",
 };
 
@@ -447,7 +448,7 @@ function createPanel(db, opts = {}) {
       if (done !== null) return done;
     }
     if (path === "/panel/bilgiler") return bizinfo.handle(r, ctx, { db, method, body, url });
-    if (path === "/panel/sorular" || path === "/panel/sorular/cevapla" || path === "/panel/sorular/sil") return sorularPage.handle(r, ctx, { db, path, method, body });
+    if (path === "/panel/sorular" || path === "/panel/sorular/cevapla" || path === "/panel/sorular/sil" || path === "/panel/sorular/yapay-zeka") return sorularPage.handle(r, ctx, { db, path, method, body, t });
     if (path === "/panel/bildirimler" || path === "/panel/bildirimler/test") return notifyPage.handle(r, ctx, { db, path, method, body, url, t });
 
     if (path === "/panel/personel" || path.startsWith("/panel/personel/")) {

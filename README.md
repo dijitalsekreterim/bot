@@ -28,6 +28,7 @@ Gizli bilgiler koda yazılmaz:
 - `REMINDER_TEMPLATE` (isteğe bağlı): Meta'da onaylanmış hatırlatma şablonunun adı (Türkçe, gövdede 3 değişken: {{1}} işletme, {{2}} gün ve saat, {{3}} hizmet). Girilmezse müşteri son 24 saatte yazmadıysa hatırlatma atlanır.
 - `REBOOK_TEMPLATE` (isteğe bağlı): Tekrar gelme hatırlatması şablonunun adı (pazarlama kategorisi; İYS ve onay gerekir). Girilmezse gönderilmez.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `TOKEN_ENC_KEY` (isteğe bağlı, dördü birlikte): Google Takvim bağlantısı. Biri eksikse özellik panelde hiç görünmez. Ayrıntı: "Google Takvim bağlantısı" bölümü.
+- `AI_ENABLED`, `ANTHROPIC_API_KEY`, `AI_MODEL` (varsayılan `claude-haiku-5-5`), `AI_DAILY_LIMIT` (varsayılan 200; işletme başına günlük): Yapay zekâ ile akıcı cevap (deneme). Varsayılan kapalı. Ayrıntı: "Yapay zekâ ile akıcı cevap" bölümü.
 - `PACKAGE_TEMPLATE` (isteğe bağlı): Güzellik merkezinde seansı gelen paket hatırlatması şablonunun adı (`docs/meta-sablonlar/seans_hatirlatma.json`). Girilmezse yalnızca 24 saat penceresindeki müşteriye serbest mesaj gider.
 - `REMINDER_TEMPLATE_V2` (isteğe bağlı): Geliyorum / Ertele / İptal hızlı yanıt düğmeli hatırlatma şablonunun adı (taslak: `docs/meta-sablonlar/randevu_hatirlatma_v2.json`). Girilirse pencere dışında `REMINDER_TEMPLATE` yerine bu kullanılır.
 
@@ -152,6 +153,15 @@ Panel → Ayarlar → "Güzellik merkezi özellikleri" ile açılır; kayıtta "
 - **Ana ekrana ekle (PWA):** `/panel/manifest.webmanifest`, `/panel/sw.js` (kapsam `/panel/`), `/panel/cevrimdisi` ve simgeler (paket ya da ikili dosya olmadan bellekte üretilen PNG). Hizmet çalışanı panel sayfalarını önbelleğe almaz (kişisel veri); bağlantı yokken yalnızca çevrimdışı sayfasını gösterir. Randevular sayfasında Türkçe "ana ekranınıza ekleyin" ipucu (kullanıcı başına kapatılabilir). Kayıt betiği yalnızca randevular sayfasında yüklenir; kurulum sihirbazı JavaScript'siz kalır.
 - **Web Push yok:** Yeni randevu bildirimi için tarayıcı bildirimi (VAPID + aes128gcm) bu sürümde yapılmadı; sahip bildirimleri WhatsApp'tan gelmeye devam ediyor.
 - Veritabanı (eklemeli): `panel_users.staff_id`, `panel_users.pwa_hint_hidden`, `panel_tokens.staff_id`. Kod: `src/panel/personel-giris.js`, `src/panel/pwa.js`.
+
+## Yapay zekâ ile akıcı cevap (deneme, varsayılan kapalı)
+
+Akıllı cevaplarla aynı kurallar, daha doğal dil: bot müşterinin işletmeyle ilgili sorusunu yalnızca panelde girilen bilgilerle (adres, saatler, hizmetler, fiyatlar, personel, ek bilgiler, ek sorular) cevaplar. Bilgi yoksa model `BILGI_YOK` döndürür ve kural tabanlı akış çalışır ("Bu konuda bilgim yok, işletmeye iletiyorum 🙏", soru "Cevaplanamayan sorular"a düşer). Yapay zekâ randevu oluşturmaz, değiştirmez, iptal etmez; randevu isteği ve randevu adımları her zaman önceliklidir. Adres ve yorum soruları (harita / yorum düğmesi) kural tabanlı kalır.
+
+- **Açmak için:** Coolify'da `ANTHROPIC_API_KEY` ve `AI_ENABLED=1`. Sonra her işletme kendi panelinde Sorular sayfasındaki "Yapay zekâ ile akıcı cevap (deneme)" kutusunu işaretler. İki anahtardan biri kapalıysa ya da anahtar yoksa hiç istek gitmez.
+- **KVKK:** Yalnızca maskelenmiş mesaj metni, işletme bilgileri ve bu sohbetin son birkaç maskelenmiş mesajı (bellekte, 30 dk) gönderilir. Telefon, WhatsApp adı, müşteri notu, başka müşterilerin randevuları gönderilmez. Mesajdaki telefon, e-posta, T.C. kimlik, IBAN ve kart benzeri numaralar `[gizlendi]` olur. Anahtar, istek ve cevap metni kayda yazılmaz. **Canlıda açmadan önce sitedeki KVKK aydınlatma metnine yurt dışındaki yapay zekâ hizmetine (Anthropic) metin aktarımı eklenmeli** (bu PR'da site metinlerine dokunulmadı).
+- **Güvenlik ve maliyet:** en fazla 300 belirteç, 8 sn zaman aşımı; hata, zaman aşımı ya da sınırda kural tabanlı cevap. İşletme başına günlük sınır (`AI_DAILY_LIMIT`, varsayılan 200), müşteri başına saatte 20. İşletme bilgisi bloğu önbelleğe alınabilir (prompt caching). Günlük çağrı sayısı işletme başına saklanır (yalnızca sayı) ve Sorular sayfasında görünür.
+- Veritabanı (eklemeli): `businesses.ai_on`, `ai_usage` tablosu. Kod: `src/yapay-zeka.js`.
 
 ## Personel
 

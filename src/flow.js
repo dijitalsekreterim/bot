@@ -169,7 +169,7 @@ function handleMessage(db, args) {
 }
 
 // replyId: müşteri bir düğmeye / liste satırına dokunduysa o seçeneğin id'si (başlığa güvenilmez)
-function handle(db, { business, phone, name, text, replyId = null, nowMs }) {
+function handle(db, { business, phone, name, text, replyId = null, nowMs, aiAllowed = false }) {
   const tapped = replyId != null && String(replyId) !== "";
   const msg = nlu.analyze(tapped ? "" : text);
   let session = db_.getSession(db, business.id, phone);
@@ -180,6 +180,7 @@ function handle(db, { business, phone, name, text, replyId = null, nowMs }) {
   const data = session.data || {};
   const ctx = { db, business, phone, name, nowMs, save, data, state: session.state, msg, k: msg.key, n: msg.number, I: msg.intents, st: stOf(data), pick: null };
   ctx.opts = Array.isArray(data.opts) ? data.opts : legacyOpts(session.state, data);
+  ctx.aiAllowed = !!aiAllowed && !tapped;
   // Bölge seçmeli hizmette seçilen bölgeler (rg) randevu adımları boyunca oturumda taşınır
   ctx.rg = Array.isArray(data.rg) ? data.rg.filter(Number.isSafeInteger).slice(0, 30) : null;
   ctx.save = (state, d = {}) => save(state, ctx.rg && (BOOKING_STATES.has(state) || state === S.NOSHOW) ? { ...d, rg: ctx.rg } : d);
@@ -233,7 +234,7 @@ function globalIntents(ctx, { allowBookingCues = false } = {}) {
   const { I } = ctx;
   const smart = smartAnswer(ctx);
   // "İptal ücreti var mı?" gibi kural sorusu mevcut randevunun iptali değildir
-  if (I.cancel && !I.existing && sss.isPolicyQuestion(ctx.k)) return smart.answers.length ? smartReply(ctx, smart.answers) : unanswered(ctx);
+  if (I.cancel && !I.existing && sss.isPolicyQuestion(ctx.k)) return aiDivert(ctx) || (smart.answers.length ? smartReply(ctx, smart.answers) : unanswered(ctx));
   if (I.cancel) {
     // Randevu alırken "iptal/vazgeç": işlemi bırak. "Randevumu iptal..." ya da menüden: mevcut randevu iptali.
     if (BOOKING_STATES.has(ctx.state) && !I.existing && !I.reschedule) {
@@ -249,11 +250,13 @@ function globalIntents(ctx, { allowBookingCues = false } = {}) {
   }
   // İşletmenin kendi bilgilerinden cevap (akıllı cevaplar); randevu isteği varsa randevu önceliklidir
   if (!I.book && (smart.answers.length || smart.missing.length)) {
+    const d = aiDivert(ctx);
+    if (d) return d;
     const rest = I.faq.filter((kind) => !smart.covers.has(kind));
     if (smart.answers.length) return rest.length ? faq(ctx, smart.answers) : smartReply(ctx, smart.answers);
     return rest.length ? faq(ctx) : unanswered(ctx);
   }
-  if (I.faq.length && !I.book) return faq(ctx);
+  if (I.faq.length && !I.book) return aiDivert(ctx) || faq(ctx);
   if (I.book) return bookFromText(ctx);
   if (allowBookingCues) {
     const r = bookFromText(ctx, { onlyIfCue: true });
@@ -276,6 +279,21 @@ function smartAnswer(ctx) {
     extra: sss.getExtra(ctx.db, ctx.business.id),
     nowMs: ctx.nowMs,
   });
+}
+
+// Yapay zekâ açıksa ve müşteri menüdeyken bilgi soruyorsa: oturuma dokunmadan { ai: true } işareti döner.
+// Adres ve yorum soruları (harita / yorum düğmesi) ile randevu adımları kural tabanlı kalır.
+function aiDivert(ctx) {
+  if (!ctx.aiAllowed || (ctx.state && ctx.state !== S.MENU)) return null;
+  if (!ctx.msg.text.trim() || ctx.I.faq.some((k) => k === "address" || k === "review")) return null;
+  return [{ ai: true }];
+}
+
+// Yapay zekânın cevabı: menüdeki gibi "📅 Randevu al" ve "Menü" düğmeleriyle
+const AI_BUTTONS = [{ id: "go:book", title: "📅 Randevu al", text: "Randevu al" }, { id: "go:menu", title: "Menü" }];
+function aiAnswerReply(db, { business, phone, nowMs }, text) {
+  const ctx = { db, business, phone, nowMs, save: (state, data = {}) => db_.saveSession(db, business.id, phone, state, data, nowMs) };
+  return show(ctx, S.MENU, {}, buttonsReply(`${text}\n\n${FAQ_HINT}`, AI_BUTTONS));
 }
 
 // Akıllı cevap: menüdeyse "Randevu al / Menü" düğmeleriyle; randevu alırken kaldığı yer korunur
@@ -350,7 +368,7 @@ function onMenu(ctx) {
 
 // Anlaşılamayan mesaj: soruysa işletmeye iletilir; değilse ilkinde menü, art arda gelirse kısa ipucu
 function unknown(ctx) {
-  if (sss.isQuestion(ctx.msg.text)) return unanswered(ctx);
+  if (sss.isQuestion(ctx.msg.text)) return aiDivert(ctx) || unanswered(ctx);
   const count = (ctx.state === S.MENU && ctx.data.unk) || 0;
   const body =
     count >= 1
@@ -1406,4 +1424,4 @@ function onCancelConfirm(ctx) {
   return ['İptal için "1" ya da "evet", vazgeçmek için "2" ya da "hayır" yazın.'];
 }
 
-module.exports = { handleMessage, normalize, pickNumber, bookedText, S };
+module.exports = { handleMessage, normalize, pickNumber, bookedText, S, aiAnswerReply };
