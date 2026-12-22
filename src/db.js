@@ -76,11 +76,12 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data",
   `);
   staff.migrate(db); // personel tabloları ve randevulara staff_id sütunu (eklemeli)
   occupancy.migrate(db); // kapasite, bekleme süreli hizmet, hazırlık süresi sütunları (eklemeli)
-  require("./hizli").migrate(db);
-  require("./katilim").migrate(db);
-  require("./sss").migrate(db);
-  require("./kasa").migrate(db);
-  require("./bekleme").migrate(db); // bekleme listesi, tekrar gelme, .ics anahtarı, randevu bağlantısı kısa adı (eklemeli) // müşteri kartı, kasa ödemeleri, personel prim yüzdesi (eklemeli) // akıllı cevaplar: ek işletme bilgileri ve cevaplanamayan sorular (eklemeli) // "Geliyorum" onayı ve Geldi / Gelmedi sütunları (eklemeli) // randevunun kaynağı (bot / panel / şimdi geldi) sütunu (eklemeli)
+  require("./hizli").migrate(db); // randevunun kaynağı (bot / panel / şimdi geldi) sütunu (eklemeli)
+  require("./katilim").migrate(db); // "Geliyorum" onayı ve Geldi / Gelmedi sütunları (eklemeli)
+  require("./sss").migrate(db); // akıllı cevaplar: ek işletme bilgileri ve cevaplanamayan sorular (eklemeli)
+  require("./kasa").migrate(db); // müşteri kartı, kasa ödemeleri, personel prim yüzdesi (eklemeli)
+  require("./bekleme").migrate(db); // bekleme listesi, tekrar gelme, .ics anahtarı, randevu bağlantısı kısa adı (eklemeli)
+  require("./guzellik").migrate(db); // güzellik merkezi: cihaz / oda, bölge, paket, bilgilendirme, atış kaydı (eklemeli)
   return db;
 }
 
@@ -170,7 +171,9 @@ function bookAppointment(db, args) {
 // bookAppointment'ın ayrıntılı hali. validate(): işlemin içinde, doluluktan önce çağrılır; { error } dönerse kayıt
 // yapılmaz, { staffId } ya da { staffCandidates } dönerse personel seçimi onunla değiştirilir (güncel kurallar).
 // Dönüş: { id, staffId } ya da { error: "dolu" | validate'in hatası }
-function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, nowMs, staffId = null, staffCandidates = null, validate = null }) {
+// durationMin: bölge seçmeli hizmette seçilen bölgelerin toplam süresi (beklemesiz); regionsJson: seçilen bölgeler.
+// Güzellik merkezinde hizmetin gerektirdiği cihaz / odaların doluluğu da aynı işlemde kontrol edilir.
+function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, nowMs, staffId = null, staffCandidates = null, validate = null, durationMin = null, regionsJson = null }) {
   db.exec("BEGIN IMMEDIATE");
   try {
     if (validate) {
@@ -185,7 +188,8 @@ function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, n
       }
     }
     const biz = db.prepare("SELECT * FROM businesses WHERE id = ?").get(businessId) || {};
-    const service = db.prepare("SELECT * FROM services WHERE id = ? AND business_id = ?").get(serviceId, businessId);
+    const baseService = db.prepare("SELECT * FROM services WHERE id = ? AND business_id = ?").get(serviceId, businessId);
+    const service = baseService && durationMin != null ? { ...baseService, duration_min: durationMin, wait_min: 0, active_before_min: null, active_after_min: 0 } : baseService;
     if (validate && service) endMs = startMs + occupancy.parts(service).total * 60000; // güncel hizmet süresi
     const buffer = occupancy.bufferOf(biz);
     // Süre hizmetin toplam süresinden farklı verildiyse (eski çağrılar) beklemesiz tek parça sayılır
@@ -203,6 +207,7 @@ function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, n
     } else if (occupancy.fits(pl.intervals, busyFor(null), occupancy.capacityOf(biz))) {
       chosen = "none";
     }
+    if (chosen != null && !require("./guzellik").resourcesFit(db, biz, serviceId, pl.intervals, from, to)) chosen = null;
     if (chosen == null) {
       db.exec("ROLLBACK");
       return { error: "dolu" };
@@ -214,6 +219,9 @@ function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, n
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(businessId, serviceId, phone, name || null, startMs, pl.endMs, nowMs, sid, pl.waitStartMs, pl.waitEndMs, pl.blockEndMs);
+    const g = require("./guzellik");
+    g.attachResources(db, biz, serviceId, Number(lastInsertRowid));
+    if (regionsJson) db.prepare("UPDATE appointments SET regions_json = ? WHERE id = ?").run(regionsJson, Number(lastInsertRowid));
     db.exec("COMMIT");
     return { id: Number(lastInsertRowid), staffId: sid };
   } catch (e) {

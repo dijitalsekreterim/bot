@@ -79,6 +79,7 @@ function validate(db, business, body, { currentId = null, nowMs, parseHoursForm 
     serviceIds: services.filter((s) => body[`svc_${s.id}`] === "1").map((s) => s.id),
     offWeekdays: [0, 1, 2, 3, 4, 5, 6].filter((d) => body[`off_${d}`] === "1"),
     off_dates: String(body.off_dates ?? "").slice(0, 2000),
+    gender: body.gender === "kadin" || body.gender === "erkek" ? body.gender : "",
   };
   const hp = parseHoursForm(body);
   values.hoursForm = hp.form;
@@ -163,6 +164,8 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}
 <p class="muted">Müşteriye bu ad gösterilir. Unvan yazmanıza gerek yok.</p>
 <label for="description">Kısa açıklama (isteğe bağlı, ör. Kadın saç, Ortodonti)</label><input id="description" type="text" name="description" value="${values.description || ""}" maxlength="${DESC_MAX}">
 <label for="sort">Sıra</label><input id="sort" type="number" name="sort" value="${values.sort ?? 0}" min="0" max="999">
+${require("../guzellik").enabled(b) ? html`<label for="gender">Uzman cinsiyeti (isteğe bağlı)</label><select id="gender" name="gender"><option value="">Belirtilmedi</option><option value="kadin"${raw(values.gender === "kadin" ? " selected" : "")}>Kadın</option><option value="erkek"${raw(values.gender === "erkek" ? " selected" : "")}>Erkek</option></select>
+<p class="muted">"Uzman cinsiyeti tercihi" açıksa müşteri kadın ya da erkek uzman seçebilir.</p>` : ""}
 <h2>Yapabildiği hizmetler</h2>
 <p class="muted">Hiçbirini işaretlemezseniz tüm hizmetleri yapar.</p>
 ${services.length
@@ -196,6 +199,7 @@ function valuesFromStaff(db, s, hoursToForm) {
     serviceIds: staffMod.serviceIdsOf(db, s.id),
     offWeekdays: s.offWeekdays,
     off_dates: s.offDates.map(displayDate).join("\n"),
+    gender: s.gender || "",
   };
 }
 
@@ -224,7 +228,8 @@ function handle(r, ctx, { db, path, method, body, t, helpers }) {
     if (method === "GET") return r.send(200, formPage(ctx, { db, values: empty, hoursToForm }));
     const v = validate(db, b, body, { nowMs: t, parseHoursForm });
     if (v.error) return r.send(400, formPage(ctx, { db, values: v.values, error: v.error, hoursToForm }));
-    staffMod.addStaff(db, b.id, v.staff, t);
+    const newId = staffMod.addStaff(db, b.id, v.staff, t);
+    if (require("../guzellik").enabled(b)) require("../guzellik").setStaffGender(db, b.id, newId, v.values.gender);
     return r.redirect("/panel/personel?m=personel_eklendi");
   }
 
@@ -235,6 +240,7 @@ function handle(r, ctx, { db, path, method, body, t, helpers }) {
     const v = validate(db, b, body, { currentId: s.id, nowMs: t, parseHoursForm });
     if (v.error) return r.send(400, formPage(ctx, { db, id: s.id, values: v.values, error: v.error, hoursToForm }));
     staffMod.updateStaff(db, b.id, s.id, v.staff);
+    if (require("../guzellik").enabled(b)) require("../guzellik").setStaffGender(db, b.id, s.id, v.values.gender);
     return r.redirect("/panel/personel?m=personel_guncellendi");
   }
 

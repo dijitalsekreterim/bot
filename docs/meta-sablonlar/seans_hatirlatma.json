@@ -1,0 +1,13 @@
+{
+  "name": "seans_hatirlatma",
+  "language": "tr",
+  "category": "UTILITY",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "Merhaba, {{1}} olarak yazıyoruz. {{2}} paketinizde {{3}} seans kaldı ve sıradaki seansınızın zamanı geldi. Uygun bir gün seçmek için bu mesaja cevap verebilirsiniz.",
+      "example": { "body_text": [["Örnek Güzellik", "Lazer epilasyon", "5"]] }
+    },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Randevu al" }] }
+  ]
+}

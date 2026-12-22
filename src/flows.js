@@ -323,7 +323,8 @@ const cleanName = (v) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").
 // Seçimleri doğrular, uygun seçenekleri hesaplar
 function resolve(ctx, sel = {}) {
   const { db, business, nowMs } = ctx;
-  const services = db_.getServices(db, business.id);
+  // Bölge seçmeli hizmet (güzellik merkezi) formda yok: bölgeler sohbette seçilir
+  const services = db_.getServices(db, business.id).filter((s) => !require("./guzellik").isRegionService(business, s));
   const service = services.find((s) => String(s.id) === String(sel.hizmet || "")) || (services.length === 1 ? services[0] : null);
   const active = staffMod.listStaff(db, business.id, { activeOnly: true });
   const ask = active.length >= 2 && staffMod.getSettings(db, business.id).askCustomer;

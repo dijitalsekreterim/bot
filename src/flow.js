@@ -15,6 +15,7 @@ const notify = require("./notify");
 const katilim = require("./katilim");
 const sss = require("./sss");
 const bekleme = require("./bekleme");
+const guzellik = require("./guzellik");
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 const FAQ_HINT = "Randevu için 'randevu' yazabilirsiniz.";
@@ -32,8 +33,10 @@ const S = {
   MINE_ACT: "my_appt_action",
   RESCHEDULE: "reschedule", // hatırlatmadaki "Ertele": yeni saat seçimi
   NOSHOW: "noshow_confirm", // gelmeme geçmişi olan müşteriden ek onay
+  REGION: "choose_region", // güzellik merkezi: bölge seçmeli hizmette bölgeler
+  GENDER: "choose_gender", // güzellik merkezi: kadın / erkek uzman tercihi
 };
-const BOOKING_STATES = new Set([S.SERVICE, S.STAFF, S.DAY, S.TIME, S.CONFIRM]);
+const BOOKING_STATES = new Set([S.SERVICE, S.STAFF, S.DAY, S.TIME, S.CONFIRM, S.REGION, S.GENDER]);
 
 function normalize(text) {
   return (text || "")
@@ -115,8 +118,10 @@ function bookAgain(ctx) {
   if (!last) return startBooking(ctx);
   const limit = overLimit(ctx);
   if (limit) return limit;
-  const service = db_.getService(ctx.db, ctx.business.id, last.service_id);
+  ctx.rg = null;
+  const service = apptService(ctx, last);
   if (!service) return startBooking(ctx);
+  if (guzellik.isRegionService(ctx.business, service) && !service.regionPlan) return advance(ctx, service, {});
   const sameStaff = last.staff_id != null && staffMod.capableStaff(ctx.db, ctx.business.id, service.id).some((x) => x.id === last.staff_id) ? last.staff_id : null;
   ctx.st = sameStaff != null ? { staffId: sameStaff } : {};
   const first = startOfLocalDay(ctx.nowMs);
@@ -175,6 +180,9 @@ function handle(db, { business, phone, name, text, replyId = null, nowMs }) {
   const data = session.data || {};
   const ctx = { db, business, phone, name, nowMs, save, data, state: session.state, msg, k: msg.key, n: msg.number, I: msg.intents, st: stOf(data), pick: null };
   ctx.opts = Array.isArray(data.opts) ? data.opts : legacyOpts(session.state, data);
+  // Bölge seçmeli hizmette seçilen bölgeler (rg) randevu adımları boyunca oturumda taşınır
+  ctx.rg = Array.isArray(data.rg) ? data.rg.filter(Number.isSafeInteger).slice(0, 30) : null;
+  ctx.save = (state, d = {}) => save(state, ctx.rg && (BOOKING_STATES.has(state) || state === S.NOSHOW) ? { ...d, rg: ctx.rg } : d);
 
   // Seçim: dokunulan id ya da yazılan numaranın karşılığı
   if (tapped) {
@@ -214,6 +222,8 @@ function handle(db, { business, phone, name, text, replyId = null, nowMs }) {
     case S.MINE_ACT: return onMineAct(ctx);
     case S.RESCHEDULE: return onReschedule(ctx);
     case S.NOSHOW: return onNoShow(ctx);
+    case S.REGION: return onRegion(ctx);
+    case S.GENDER: return onGender(ctx);
     default: return onMenu(ctx);
   }
 }
@@ -232,6 +242,11 @@ function globalIntents(ctx, { allowBookingCues = false } = {}) {
     return startCancel(ctx, I.reschedule ? "Randevunuzu değiştirmek için önce mevcut randevuyu iptal edip yeni randevu alabilirsiniz.\n\n" : "");
   }
   if (I.mine) return listMine(ctx);
+  if (guzellik.enabled(ctx.business) && !I.book) {
+    if (guzellik.isSessionsQuestion(ctx.k)) return smartReply(ctx, [guzellik.sessionsAnswer(ctx.db, ctx.business, ctx.phone)]);
+    if (guzellik.isHealthText(ctx.k)) return smartReply(ctx, [guzellik.HEALTH_REPLY]); // sağlık bilgisi sorulmaz, saklanmaz
+    if (guzellik.womenOnly(ctx.business) && /(^| )erkek/.test(ctx.k)) return smartReply(ctx, [guzellik.WOMEN_ONLY_TEXT]);
+  }
   // İşletmenin kendi bilgilerinden cevap (akıllı cevaplar); randevu isteği varsa randevu önceliklidir
   if (!I.book && (smart.answers.length || smart.missing.length)) {
     const rest = I.faq.filter((kind) => !smart.covers.has(kind));
@@ -275,6 +290,8 @@ function smartReply(ctx, texts, hintOverride = null) {
 
 // Bilgisi olmayan soru: uydurmaz; soru işletmenin panelindeki listeye yazılır, mümkünse sahibe haber verilir
 function unanswered(ctx) {
+  // KVKK: sağlık bilgisi içeren mesaj soru listesine yazılmaz (güzellik merkezi)
+  if (guzellik.enabled(ctx.business) && guzellik.isHealthText(ctx.k)) return smartReply(ctx, [guzellik.HEALTH_REPLY]);
   const qid = sss.recordQuestion(ctx.db, ctx.business.id, ctx.msg.text, ctx.nowMs);
   if (qid) notify.emitQuestion(ctx.db, { businessId: ctx.business.id, questionId: qid, customerKey: ctx.phone, nowMs: ctx.nowMs });
   return smartReply(ctx, ["Bu konuda bilgim yok, işletmeye iletiyorum 🙏"]);
@@ -348,7 +365,7 @@ function unknown(ctx) {
 // Seçtirme kapalıyken müşteri bir ad yazarsa: { staffAny: true, staffPrefer: id } (o saatte boşsa ona verilir).
 function stOf(o) {
   if (!o) return {};
-  if (Number.isInteger(o.staffId)) return { staffId: o.staffId };
+  if (Number.isInteger(o.staffId)) return o.gf === true ? { staffId: o.staffId, gf: true } : { staffId: o.staffId }; // gf: uzman cinsiyetine göre seçildi
   if (o.staffAny === true) return Number.isInteger(o.staffPrefer) ? { staffAny: true, staffPrefer: o.staffPrefer } : { staffAny: true };
   if (Number.isInteger(o.staffPrefer)) return { staffPrefer: o.staffPrefer };
   return {};
@@ -397,6 +414,10 @@ function resolveStaff(ctx, service, pend, prefix) {
     return { reply: [prefix + `Şu an ${service.name} için online randevu verilemiyor, lütfen işletmeyi arayın.`] };
   }
   let st = pend.staffId != null || pend.staffAny || pend.staffPrefer != null ? stOf(pend) : ctx.st;
+  if (!info.ask && st.gf && st.staffId != null && capable.some((x) => x.id === st.staffId)) {
+    ctx.st = st; // uzman cinsiyetine göre seçilen kişi (seçtirme kapalı olsa da korunur)
+    return { prefix };
+  }
   if (!info.ask) {
     // Seçtirme kapalı: soru yok, otomatik atama; müşterinin yazdığı ad varsa tercih edilir
     const prefer = st.staffPrefer != null ? st.staffPrefer : null;
@@ -427,6 +448,7 @@ function rawPend(p = {}) {
   if (p.day != null) o.day = p.day;
   if (p.h != null) { o.h = p.h; o.m = p.m || 0; }
   if (p.period) o.period = p.period;
+  if (p.gf === true) o.gf = true;
   return o;
 }
 
@@ -449,7 +471,7 @@ function askStaff(ctx, service, list, pend, prefix = "") {
 
 function onStaff(ctx) {
   const { serviceId, staffIds = [], pend = {} } = ctx.data;
-  const service = db_.getService(ctx.db, ctx.business.id, serviceId);
+  const service = svcOf(ctx, serviceId);
   if (!service) return startBooking(ctx);
   const { n } = ctx;
   const again = () => [`Lütfen listeden bir numara yazın (1-${ctx.opts.length || staffIds.length + 1}) ya da adını yazın.`];
@@ -566,6 +588,7 @@ function flowOffer(ctx, fallback) {
 }
 
 function startBooking(ctx, pend = {}) {
+  ctx.rg = null; // yeni randevu: önceki bölge seçimi taşınmaz
   const limit = overLimit(ctx);
   if (limit) return limit;
   const services = db_.getServices(ctx.db, ctx.business.id);
@@ -573,7 +596,9 @@ function startBooking(ctx, pend = {}) {
     ctx.save(S.MENU);
     return ["Şu an online randevu alınamıyor, lütfen işletmeyi arayın."];
   }
-  const normal = showServices(ctx, services, pend);
+  const normal = guzellik.womenOnly(ctx.business)
+    ? showServices(ctx, services, pend, 0, { body: `${guzellik.WOMEN_ONLY_TEXT}\n\nHangi hizmet için randevu almak istersiniz?` })
+    : showServices(ctx, services, pend);
   const hasPend = pend.day != null || pend.h != null || pend.period || pend.staffId != null || pend.staffAny || pend.staffPrefer != null;
   const offer = hasPend ? null : flowOffer(ctx, normal[0]);
   return offer ? [offer] : normal;
@@ -625,6 +650,11 @@ function askAmbiguous(ctx, candidates, pend) {
 
 // Hizmet belli; gün/saat biliniyorsa ileri atla, her durumda onay özetiyle biter
 function advance(ctx, service, pend = {}, prefix = "") {
+  // Güzellik merkezi: bölge seçmeli hizmette önce bölgeler, sonra (açıksa) uzman cinsiyeti
+  if (guzellik.isRegionService(ctx.business, service) && !service.regionPlan) return askRegions(ctx, service, pend, prefix);
+  if (!pend.gAsked && pend.staffId == null && pend.staffPrefer == null && !pend.staffAny && ctx.st.staffId == null && !ctx.st.staffAny && staffInfo(ctx).mode) {
+    if (guzellik.genderChoice(ctx.business, staffMod.capableStaff(ctx.db, ctx.business.id, service.id))) return askGender(ctx, service, pend, prefix);
+  }
   const rs = resolveStaff(ctx, service, pend, prefix);
   if (rs.reply) return rs.reply;
   prefix = rs.prefix;
@@ -704,7 +734,7 @@ function showDays(ctx, service, prefix = "", pend = {}, page = 0) {
     text: `${fmtDateShort(day)} · ${count} boş saat`,
   }));
   // İstenen gün doluysa: "Yer açılırsa haber ver" (bekleme listesi) en üstte
-  if (pend.waitDay != null) {
+  if (pend.waitDay != null && !service.regionPlan) {
     rows.unshift({ id: `wl:${service.id}:${pend.waitDay}`, title: "🔔 Yer açılırsa haber ver", description: fmtDateShort(pend.waitDay), text: `${fmtDateShort(pend.waitDay)} için yer açılırsa haber ver` });
     if (rows.length > 10) rows.splice(10);
   }
@@ -808,7 +838,9 @@ function confirmSummary(ctx, service, dayStart, startMs, prefix = "") {
     who = staffName(ctx, first);
     if (first != null && first !== ctx.st.staffPrefer && preferName) prefix += `${preferName} bu saatte dolu, randevu ${who} ile oluşturulacak. `;
   }
-  const body = prefix + `Randevu özeti:\n\n📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}${who ? `\n👤 ${who}` : ""}`;
+  const rp = service.regionPlan;
+  const extra = rp ? `\n⏱️ Yaklaşık ${rp.minutes} dk${rp.priceText ? `\n💳 Toplam ${rp.priceText}` : ""}` : "";
+  const body = prefix + `Randevu özeti:\n\n📋 ${service.name}\n📅 ${fmtDate(startMs)}\n🕐 ${fmtTime(startMs)}${who ? `\n👤 ${who}` : ""}${extra}`;
   // Onay düğmesinin id'si saati taşır: eski bir özetteki "Onayla" başka bir saati onaylayamaz
   const btns = [
     { id: `cf:yes:${startMs}`, title: "✅ Onayla", text: "Onayla" },
@@ -857,7 +889,7 @@ function onService(ctx) {
 
 function onDay(ctx) {
   const { serviceId, days = [], pend = {} } = ctx.data;
-  const service = db_.getService(ctx.db, ctx.business.id, serviceId);
+  const service = svcOf(ctx, serviceId);
   if (!service) return startBooking(ctx);
   if (ctx.pick === "day:more") return showDays(ctx, service, "", pend, (ctx.data.page || 0) + 1);
   const dms = idNum(ctx.pick, "day:");
@@ -879,7 +911,7 @@ function onDay(ctx) {
 
 function onTime(ctx) {
   const { serviceId, dayStart, slots = [], band = null, period = null, page = 0 } = ctx.data;
-  const service = db_.getService(ctx.db, ctx.business.id, serviceId);
+  const service = svcOf(ctx, serviceId);
   if (!service) return startBooking(ctx);
   const { n } = ctx;
   // "15" gibi 8-23 arası tek sayı o saatte boş bir yere denk geliyorsa saat olarak okunur
@@ -910,7 +942,7 @@ function onTime(ctx) {
 
 function onConfirm(ctx) {
   const { serviceId, dayStart, startMs } = ctx.data;
-  const service = db_.getService(ctx.db, ctx.business.id, serviceId);
+  const service = svcOf(ctx, serviceId);
   if (!service) return startBooking(ctx);
   const { n, k } = ctx;
   if (ctx.pick === `cf:yes:${startMs}`) return book(ctx, service, dayStart, startMs);
@@ -985,6 +1017,7 @@ function book(ctx, service, dayStart, startMs) {
     name: cleanName(ctx.name), // WhatsApp profil adı: kontrol karakteri yok, en fazla 80 karakter (formdaki gibi)
     staffId: info.mode ? staffIdOf(ctx) : null,
     staffPrefer: info.mode ? ctx.st.staffPrefer : null,
+    regionPlan: service.regionPlan || null,
   });
   if (r.error === "gecmis") return showTimes(ctx, service, dayStart, "Bu saat artık geçti. ");
   if (r.error === "uygun_degil") {
@@ -1062,7 +1095,7 @@ function onMineAct(ctx) {
 // Gelmeme geçmişi olan müşterinin ek onayı
 function onNoShow(ctx) {
   const { serviceId, dayStart, startMs } = ctx.data;
-  const service = db_.getService(ctx.db, ctx.business.id, serviceId);
+  const service = svcOf(ctx, serviceId);
   if (!service) return startBooking(ctx);
   const yn = ctx.pick === "ns:yes" ? "yes" : ctx.pick === "ns:no" ? "no" : nlu.yesNo(ctx.k);
   if (yn === "yes") {
@@ -1073,6 +1106,116 @@ function onNoShow(ctx) {
   const r = globalIntents(ctx);
   if (r) return r;
   return ['Onaylamak için "1" ya da "evet", vazgeçmek için "2" yazın.'];
+}
+
+// ---- Güzellik merkezi: bölge seçimi ve uzman cinsiyeti
+// Oturumdaki hizmet: bölge seçmeli hizmette seçilen bölgelerle "sanal" hizmet (süre = bölgeler toplamı)
+function svcOf(ctx, id) {
+  const base = db_.getService(ctx.db, ctx.business.id, id);
+  if (!base || !guzellik.isRegionService(ctx.business, base)) return base;
+  const plan = Array.isArray(ctx.rg) && ctx.rg.length ? guzellik.regionPlan(ctx.db, ctx.business, base, ctx.rg) : null;
+  return plan ? guzellik.regionService(base, plan) : null;
+}
+
+// Eski randevunun hizmeti (Aynısını tekrar al, Ertele): bölgeler adlarıyla bugünkü bölgelere eşlenir
+function apptService(ctx, a) {
+  const base = db_.getService(ctx.db, ctx.business.id, a.service_id);
+  if (!base || !guzellik.isRegionService(ctx.business, base)) return base;
+  const names = guzellik.regionsOf(a).map((r) => r.name);
+  const ids = guzellik.listRegions(ctx.db, ctx.business.id, base.id).filter((r) => names.includes(r.name)).map((r) => r.id);
+  const plan = ids.length ? guzellik.regionPlan(ctx.db, ctx.business, base, ids) : null;
+  if (!plan) return base;
+  ctx.rg = ids;
+  return guzellik.regionService(base, plan);
+}
+
+// Bölge listesi: seçilenler üstte "✅ Tamam" satırında özetlenir; her dokunuş bir bölge ekler (liste en fazla 10 satır)
+function askRegions(ctx, service, pend = {}, prefix = "", page = 0) {
+  const regions = guzellik.listRegions(ctx.db, ctx.business.id, service.id);
+  if (!regions.length) {
+    ctx.save(S.MENU);
+    return [prefix + `Şu an ${service.name} için online randevu verilemiyor, lütfen işletmeyi arayın.`];
+  }
+  ctx.rg = (ctx.rg || []).filter((id) => regions.some((r) => r.id === id));
+  const plan = ctx.rg.length ? guzellik.regionPlan(ctx.db, ctx.business, service, ctx.rg) : null;
+  const rest = regions.filter((r) => !ctx.rg.includes(r.id));
+  const per = plan ? 8 : 9;
+  if (page * per >= rest.length) page = 0;
+  const slice = rest.slice(page * per, page * per + per);
+  const rows = [];
+  if (plan) rows.push({ id: "rg:done", title: "✅ Tamam, devam et", description: `${ctx.rg.length} bölge · ${plan.minutes} dk${plan.priceText ? " · " + plan.priceText : ""}`, text: "Tamam, devam et" });
+  for (const r of slice) rows.push({ id: `rg:${r.id}`, title: r.name.slice(0, 24), description: `${r.minutes} dk${r.price_text ? " · " + r.price_text : ""}`, text: `${r.name} (${r.minutes} dk${r.price_text ? ", " + r.price_text : ""})` });
+  if (rest.length > (page + 1) * per) rows.push({ id: "rg:more", title: "Diğer bölgeler", text: "Diğer bölgeler" });
+  const body = plan
+    ? `${prefix}Seçtikleriniz: ${plan.label} (yaklaşık ${plan.minutes} dk${plan.priceText ? ", toplam " + plan.priceText : ""}).\n\nBaşka bölge ekleyebilir ya da "Tamam" ile devam edebilirsiniz.`
+    : `${prefix}${service.name} için hangi bölge? Birden fazla seçebilirsiniz, her seferinde bir bölgeye dokunun.`;
+  if (!rows.length) return advance(ctx, guzellik.regionService(service, plan), pend);
+  return show(ctx, S.REGION, { serviceId: service.id, pend: rawPend(pend), page }, listReply(body, "Bölge seç", rows, { hint: "Bölge adlarını virgülle de yazabilirsiniz (ör. koltuk altı, kol)." }));
+}
+
+const DONE_RX = /(^| )(tamam|bitti|devam|bu kadar|yeterli|hepsi bu|o kadar)( |$)/;
+function onRegion(ctx) {
+  const { serviceId, pend = {}, page = 0 } = ctx.data;
+  const base = db_.getService(ctx.db, ctx.business.id, serviceId);
+  if (!base || !guzellik.isRegionService(ctx.business, base)) return startBooking(ctx, pend);
+  const regions = guzellik.listRegions(ctx.db, ctx.business.id, base.id);
+  ctx.rg = (ctx.rg || []).filter((id) => regions.some((r) => r.id === id));
+  const finish = (prefix = "") => {
+    const plan = ctx.rg.length ? guzellik.regionPlan(ctx.db, ctx.business, base, ctx.rg) : null;
+    if (!plan) return askRegions(ctx, base, pend, "Önce en az bir bölge seçin. ");
+    return advance(ctx, guzellik.regionService(base, plan), pend, prefix);
+  };
+  if (ctx.pick === "rg:more") return askRegions(ctx, base, pend, "", page + 1);
+  if (ctx.pick === "rg:done") return finish();
+  const id = idNum(ctx.pick, "rg:");
+  if (id != null && regions.some((r) => r.id === id)) {
+    if (!ctx.rg.includes(id)) ctx.rg = [...ctx.rg, id];
+    return askRegions(ctx, base, pend);
+  }
+  if (ctx.n != null) return [`Lütfen listeden bir numara yazın (1-${ctx.opts.length}).`];
+  const hits = regions.filter((r) => {
+    const k = nlu.key(r.name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^| )${k}( |$)`).test(ctx.k);
+  });
+  if (hits.length) {
+    for (const r of hits) if (!ctx.rg.includes(r.id)) ctx.rg = [...ctx.rg, r.id];
+    return DONE_RX.test(ctx.k) ? finish() : askRegions(ctx, base, pend);
+  }
+  if (DONE_RX.test(ctx.k) && ctx.rg.length) return finish();
+  const r = globalIntents(ctx);
+  if (r) return r;
+  return ['Listeden bir bölge seçin ya da bölge adını yazın. Seçiminiz bitince "tamam" yazabilirsiniz.'];
+}
+
+function askGender(ctx, service, pend = {}, prefix = "") {
+  const btns = [
+    { id: "gnd:kadin", title: "Kadın uzman", text: "Kadın uzman" },
+    { id: "gnd:erkek", title: "Erkek uzman", text: "Erkek uzman" },
+    { id: "gnd:any", title: "Farketmez", text: "Farketmez" },
+  ];
+  return show(ctx, S.GENDER, { serviceId: service.id, pend: rawPend(pend) }, buttonsReply(prefix + "Kadın uzman mı, erkek uzman mı tercih edersiniz?", btns, { hint: "Numarasını yazabilirsiniz." }));
+}
+
+function onGender(ctx) {
+  const { serviceId, pend = {} } = ctx.data;
+  const service = svcOf(ctx, serviceId);
+  if (!service) return startBooking(ctx);
+  let g = typeof ctx.pick === "string" && ctx.pick.startsWith("gnd:") ? ctx.pick.slice(4) : null;
+  if (!g && ctx.n == null) {
+    if (/(^| )(kadin|bayan)/.test(ctx.k)) g = "kadin";
+    else if (/(^| )(erkek|bay)( |$)/.test(ctx.k)) g = "erkek";
+    else if (nlu.staffAny(ctx.k, { strict: false }) || /(^| )(fark|farketmez|onemli degil)/.test(ctx.k)) g = "any";
+  }
+  if (g === "any") return advance(ctx, service, { ...pend, staffAny: true, gAsked: true });
+  if (g === "kadin" || g === "erkek") {
+    const list = staffMod.capableStaff(ctx.db, ctx.business.id, service.id).filter((x) => x.gender === g);
+    if (list.length === 1) return advance(ctx, service, { ...pend, staffId: list[0].id, gf: true, gAsked: true });
+    if (list.length > 1) return askStaff(ctx, service, list, { ...pend, gf: true });
+    return advance(ctx, service, { ...pend, staffAny: true, gAsked: true }, "Şu an bu tercihe uygun uzmanımız yok, uygun olan herhangi bir uzmanla devam ediyorum. ");
+  }
+  const r = globalIntents(ctx);
+  if (r) return r;
+  return ['Lütfen "kadın", "erkek" ya da "farketmez" yazın.'];
 }
 
 // ---- Bekleme listesi
@@ -1129,7 +1272,7 @@ function reminderPick(ctx, id) {
 
 // Aynı hizmet (ve mümkünse aynı personel) için eski saate en yakın 3 boş saat
 function rescheduleOffer(ctx, a, prefix = "") {
-  const service = db_.getService(ctx.db, ctx.business.id, a.service_id);
+  const service = apptService(ctx, a);
   if (!service) return startCancel(ctx, "Bu hizmet artık verilmiyor. ");
   const staffId = a.staff_id != null && staffMod.capableStaff(ctx.db, ctx.business.id, service.id).some((x) => x.id === a.staff_id) ? a.staff_id : null;
   const first = startOfLocalDay(ctx.nowMs);
@@ -1163,11 +1306,11 @@ function onReschedule(ctx) {
       ctx.save(S.MENU);
       return [GONE];
     }
-    const service = db_.getService(ctx.db, ctx.business.id, a.service_id);
+    const service = apptService(ctx, a);
     if (!service) return startCancel(ctx, "Bu hizmet artık verilmiyor. ");
     const startMs = Number(m[2]);
     // Önce yeni saat alınır (yer garanti), sonra eski randevu iptal edilir
-    const r = booking.tryBook(ctx.db, { business: ctx.business, service, startMs, nowMs: ctx.nowMs, phone: ctx.phone, name: a.customer_name, staffId: staffId ?? null, staffPrefer: staffId == null ? a.staff_id : null });
+    const r = booking.tryBook(ctx.db, { business: ctx.business, service, startMs, nowMs: ctx.nowMs, phone: ctx.phone, name: a.customer_name, staffId: staffId ?? null, staffPrefer: staffId == null ? a.staff_id : null, regionPlan: service.regionPlan || null });
     if (r.error) return rescheduleOffer(ctx, a, "Üzgünüm, bu saat az önce doldu. ");
     if (!db_.cancelAppointment(ctx.db, ctx.business.id, ctx.phone, a.id, ctx.nowMs)) {
       db_.cancelAppointment(ctx.db, ctx.business.id, ctx.phone, r.id);

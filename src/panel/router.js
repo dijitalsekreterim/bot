@@ -28,6 +28,7 @@ const { createHizliPage } = require("./hizli-page");
 const katilim = require("../katilim");
 const sorularPage = require("./sorular-page");
 const raporPage = require("./rapor-page");
+const guzellikPage = require("./guzellik-page");
 const beklemePage = require("./bekleme-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
@@ -84,8 +85,8 @@ const FLASH = {
   sifre: "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.",
 };
 
-Object.assign(FLASH, YON_FLASH, staffPage.FLASH);
-const FLASH_WARN = new Set(["odeme_hata", "odeme_yok", "katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
+Object.assign(FLASH, YON_FLASH, staffPage.FLASH, guzellikPage.FLASH);
+const FLASH_WARN = new Set(["g_hata", "odeme_hata", "odeme_yok", "katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları
@@ -280,7 +281,11 @@ function createPanel(db, opts = {}) {
     const role = yon.getRole(db, session.user_id);
     const access = yon.businessAccess(business, t);
     ctx.banner = yv.banner(access);
-    ctx.extraTabs = [["abonelik", "/panel/abonelik", "Abonelik"], ...(role === "admin" ? [["yonetim", "/panel/yonetim", "Yönetim"]] : [])];
+    ctx.extraTabs = [
+      ...(Number(business.guzellik_on) === 1 ? [["kaynaklar", "/panel/kaynaklar", "Cihaz / oda"], ["paketler", "/panel/paketler", "Paketler"]] : []),
+      ["abonelik", "/panel/abonelik", "Abonelik"],
+      ...(role === "admin" ? [["yonetim", "/panel/yonetim", "Yönetim"]] : []),
+    ];
     if (path === "/panel/yonetim" || path.startsWith("/panel/yonetim/")) {
       if (role !== "admin") return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/randevular", label: "Panele dön" }));
       return ext.adminRoute(r, ctx, { path, url, method, body, t });
@@ -367,7 +372,7 @@ function createPanel(db, opts = {}) {
     if ((mm = /^\/panel\/randevular\/(\d{1,12})$/.exec(path)) && method === "GET") {
       const appt = pdb.getAppointment(db, bid, Number(mm[1]));
       if (!appt) return r.send(404, views.messagePage("Bulunamadı", "Bu randevu bulunamadı.", { href: "/panel/randevular", label: "Randevulara dön" }));
-      return r.send(200, views.detailPage(ctx, { appt, nowMs: t, noShows: katilim.noShowCount(db, bid, appt.customer_phone), extra: raporPage.detailExtra(ctx, { db, appt, nowMs: t }) }));
+      return r.send(200, views.detailPage(ctx, { appt, nowMs: t, noShows: katilim.noShowCount(db, bid, appt.customer_phone), extra: [raporPage.detailExtra(ctx, { db, appt, nowMs: t }), guzellikPage.detailExtra(ctx, { db, appt, nowMs: t })] }));
     }
     // Geldi / Gelmedi (tek dokunuş): yalnızca başlamış, onaylı ve bu işletmeye ait randevu
     if ((mm = /^\/panel\/randevular\/(\d{1,12})\/(geldi|gelmedi)$/.exec(path)) && method === "POST") {
@@ -399,6 +404,10 @@ function createPanel(db, opts = {}) {
       return r.redirect(`/panel/randevular?m=${ok ? "iptal_bildirildi" : "iptal_bildirilemedi"}`);
     }
 
+    if (guzellikPage.PATHS.test(path)) {
+      const done = guzellikPage.handle(r, ctx, { db, path, method, body, t, normalizePhone });
+      if (done !== null) return done;
+    }
     if (beklemePage.PATHS.test(path)) {
       const done = beklemePage.handle(r, ctx, { db, path, method, body, t });
       if (done !== null) return done;
@@ -419,21 +428,23 @@ function createPanel(db, opts = {}) {
       return r.send(200, views.servicesPage(ctx, { services: pdb.listServices(db, bid), step: business.slot_step_min }));
     }
     if (path === "/panel/hizmetler/yeni") {
-      if (method === "GET") return r.send(200, views.serviceFormPage(ctx, {}));
+      if (method === "GET") return r.send(200, views.serviceFormPage(ctx, { extra: guzellikPage.serviceExtra(ctx, db, null, {}) }));
       const v = validateService(body);
-      if (v.error) return r.send(400, views.serviceFormPage(ctx, { values: v.values, error: v.error }));
+      if (v.error) return r.send(400, views.serviceFormPage(ctx, { values: v.values, error: v.error, extra: guzellikPage.serviceExtra(ctx, db, null, body) }));
       const newId = pdb.addService(db, bid, v.service);
       saveRebook(newId, body.rebook_weeks);
+      guzellikPage.saveServiceExtras(ctx, db, newId, body);
       return r.redirect("/panel/hizmetler?m=hizmet_eklendi");
     }
     if ((mm = /^\/panel\/hizmetler\/(\d{1,12})$/.exec(path))) {
       const s = pdb.getServiceAny(db, bid, Number(mm[1]));
       if (!s) return r.send(404, views.messagePage("Bulunamadı", "Hizmet bulunamadı.", { href: "/panel/hizmetler", label: "Hizmetlere dön" }));
-      if (method === "GET") return r.send(200, views.serviceFormPage(ctx, { id: s.id, values: s }));
+      if (method === "GET") return r.send(200, views.serviceFormPage(ctx, { id: s.id, values: s, extra: guzellikPage.serviceExtra(ctx, db, s.id, s) }));
       const v = validateService(body);
-      if (v.error) return r.send(400, views.serviceFormPage(ctx, { id: s.id, values: v.values, error: v.error }));
+      if (v.error) return r.send(400, views.serviceFormPage(ctx, { id: s.id, values: v.values, error: v.error, extra: guzellikPage.serviceExtra(ctx, db, s.id, body) }));
       pdb.updateService(db, bid, s.id, v.service);
       saveRebook(s.id, body.rebook_weeks);
+      guzellikPage.saveServiceExtras(ctx, db, s.id, body);
       return r.redirect("/panel/hizmetler?m=hizmet_guncellendi");
     }
     if ((mm = /^\/panel\/hizmetler\/(\d{1,12})\/durum$/.exec(path)) && method === "POST") {

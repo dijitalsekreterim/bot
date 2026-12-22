@@ -22,9 +22,11 @@ function confirmByCustomer(db, businessId, phone, id, nowMs) {
 // İşletme işaretler: başlama saati gelmiş, onaylı randevu; değer geldi | gelmedi. Tekrar işaretlenirse değişir.
 function mark(db, businessId, id, value, nowMs) {
   if (!ATTENDANCE.has(value)) return false;
-  return db
+  const ok = db
     .prepare("UPDATE appointments SET attendance = ? WHERE id = ? AND business_id = ? AND status = 'confirmed' AND start_ms <= ?")
     .run(value, id, businessId, nowMs).changes > 0;
+  if (ok) require("./guzellik").onAttendance(db, businessId, id, value); // seans paketi: Geldi'de bir seans düşer, Gelmedi'de geri alınır
+  return ok;
 }
 
 const noShowCount = (db, businessId, customerKey) =>
