@@ -83,6 +83,7 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data",
   require("./bekleme").migrate(db); // bekleme listesi, tekrar gelme, .ics anahtarı, randevu bağlantısı kısa adı (eklemeli)
   require("./guzellik").migrate(db); // güzellik merkezi: cihaz / oda, bölge, paket, bilgilendirme, atış kaydı (eklemeli)
   require("./google-takvim").migrate(db); // Google Takvim bağlantısı, eşitleme kuyruğu, google_event_id (eklemeli)
+  require("./yapay-zeka").migrate(db); // yapay zekâ açma kutusu ve günlük çağrı sayısı (eklemeli)
   return db;
 }
 

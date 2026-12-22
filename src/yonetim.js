@@ -97,11 +97,12 @@ function isBlocked(business, nowMs) {
 }
 
 // Gelen mesaja cevaplar. Askıdaki / süresi biten işletmenin müşterisine kibar bir mesaj gider.
-function inboundReplies(db, business, m, nowMs) {
+// opts.aiAllowed: yapay zekâ açıksa akış, bilgi sorularında { ai: true } işaretini döndürür (server.js çözer)
+function inboundReplies(db, business, m, nowMs, opts = {}) {
   if (m.flowReply) return []; // Flow formu cevabı: onay mesajı uç noktadan gönderildi
   if (isBlocked(business, nowMs)) return [BLOCKED_REPLY];
   return m.text || m.replyId
-    ? handleMessage(db, { business, phone: m.from, name: m.name, text: m.text || "", replyId: m.replyId || null, nowMs })
+    ? handleMessage(db, { business, phone: m.from, name: m.name, text: m.text || "", replyId: m.replyId || null, nowMs, aiAllowed: !!opts.aiAllowed })
     : ['Şimdilik sadece yazılı mesajları anlayabiliyorum. Başlamak için "menü" yazın.'];
 }
 

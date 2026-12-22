@@ -19,6 +19,8 @@ const { createPanel, isPanelPath, requestUrl } = require("./src/panel/router");
 const path = require("path");
 const flows = require("./src/flows");
 const googleTakvim = require("./src/google-takvim");
+const yapayZeka = require("./src/yapay-zeka");
+yapayZeka.configure({ log }); // anahtar, istek ve cevap metni kayda yazılmaz
 googleTakvim.configure({ log }); // belirteç ve içerik kayda yazılmaz; yalnızca işletme numarası ve durum
 const flowtoken = require("./src/flowtoken");
 
@@ -102,7 +104,11 @@ async function processWebhook(payload) {
     await googleTakvim.refreshBusy(db, business, now); // Google Takvim bağlıysa dolu saatler (2 dk önbellek, hata olursa yok sayılır)
     log(`[${business.name}] Gelen:`, inboundLogLine(m), m.debugShape); // mesaj metni kayda yazılmaz (KVKK)
     // Deneme süresi biten / askıdaki işletmede kibar bir "işletmeyi arayın" cevabı gider
-    const replies = yonetim.inboundReplies(db, business, m, now);
+    let replies = yonetim.inboundReplies(db, business, m, now, { aiAllowed: yapayZeka.enabledFor(business) });
+    // Yapay zekâ (açıksa): bilgi sorusu modelle cevaplanır; bilgi yoksa, hata ya da sınırda kural tabanlı cevap
+    if (replies.length === 1 && replies[0] && replies[0].ai === true) {
+      replies = await yapayZeka.resolve(db, business, m, now, () => yonetim.inboundReplies(db, business, m, now, { aiAllowed: false }));
+    }
     for (const r of replies) await sendText(WHATSAPP_TOKEN, m.phoneNumberId, m.sendTo || m.from, r);
   }
 }
