@@ -159,7 +159,7 @@ test("takvim: randevu kutusu saat, müşteri, hizmet ve personel; detay sayfası
     const ahmet = staffMod.addStaff(env.db, env.A, { name: "Ahmet" }, NOW);
     const id = book(env, env.A, 22, "14:00", { name: "Ayşe <Kaya>", staffId: ahmet });
     const gone = book(env, env.A, 23, "10:00", { name: "İptal Edilen" });
-    pdb.cancelByOwner(env.db, env.A, gone);
+    pdb.cancelByOwner(env.db, env.A, gone, NOW);
     const r = await c.get("/panel/randevular");
     const m = new RegExp(`<a class="cal-appt s0" href="/panel/randevular/${id}" style="grid-column:3;grid-row:([^"]+)">([\\s\\S]*?)</a>`).exec(r.text);
     assert.ok(m, "randevu kutusu bulunamadı");

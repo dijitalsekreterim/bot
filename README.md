@@ -1,6 +1,6 @@
 # Dijital Sekreterim bot
 
-WhatsApp Cloud API üzerinden çalışan randevu botu. Müşteri yazar; bot hizmet, gün ve boş saat sorar, onaylanınca randevuyu kaydeder. Çakışan randevuya izin vermez, müşteri kendi randevularını görüp iptal edebilir.
+WhatsApp Cloud API üzerinden çalışan randevu botu. Müşteri yazar; bot hizmet, gün ve boş saat sorar, onaylanınca randevuyu kaydeder. Çakışan randevuya izin vermez, müşteri kendi randevularını görüp iptal edebilir (başlama saati geçmiş randevu, bottan da panelden de iptal edilemez).
 
 ## Düğme ve liste mesajları
 
@@ -29,7 +29,7 @@ Gizli bilgiler koda yazılmaz:
 
 ## Hatırlatmalar
 
-Bot her dakika randevuları kontrol eder; randevudan 24 saat ve 2 saat önce müşteriye hatırlatma gönderir. WhatsApp kuralı gereği müşteri son 24 saatte yazdıysa düz mesaj, yazmadıysa onaylı şablon kullanılır. Son anda alınan randevulara gereksiz hatırlatma gitmez, iptal edilenlere hiç gitmez.
+Bot her dakika randevuları kontrol eder; randevudan 24 saat ve 2 saat önce müşteriye hatırlatma gönderir. WhatsApp kuralı gereği müşteri son 24 saatte yazdıysa düz mesaj, yazmadıysa onaylı şablon kullanılır. Son anda alınan randevulara gereksiz hatırlatma gitmez, iptal edilenlere hiç gitmez. Askıdaki ya da denemesi biten işletmenin hatırlatmaları gönderilmez, "beklemede" (`paused`) kalır; işletme yeniden açılınca randevusu hâlâ gelecekte olanlar normal zamanında gönderilir, geçmiş olanlar atlanır (`skipped`).
 
 - `OWNER_NOTIFY_TEMPLATE` (isteğe bağlı): İşletme sahibi bildirimleri için Meta'da onaylanmış şablonun adı (ör. `isletme_bildirimi`, Türkçe, 4 değişken: {{1}} müşteri, {{2}} tarih-saat, {{3}} hizmet, {{4}} "oluşturuldu"/"iptal edildi"; günlük özet şablonla gönderilmez). Girilmezse sahip son 24 saatte işletme numarasına yazmadıysa bildirim atlanır.
 - `BACKUP_DIR` (isteğe bağlı): Gece yedeklerinin klasörü. Varsayılan veritabanının yanındaki `backups` (`/app/data/backups`).
@@ -46,10 +46,10 @@ Her gece 03:30'da (İstanbul) veritabanının tutarlı kopyası `VACUUM INTO` il
 
 İşletme sahibi telefonundan `https://api.dijitalsekreterim.com.tr/panel` adresine girerek randevularını ve ayarlarını yönetir. Bot ile aynı uygulama ve aynı veritabanı kullanılır; ek paket gerekmez.
 
-**İlk kurulum:** Panelde hiç kullanıcı yoksa uygulama açılırken kayıtlara (Coolify → Logs) tek satır yazar:
+**İlk kurulum:** Panelde hiç kullanıcı yoksa uygulama açılırken kayıtlara (Coolify → Logs) "Panel kurulum bağlantısı oluşturuldu" yazar. Bağlantının kendisi güvenlik için kayda yazılmaz; veritabanı klasöründeki 600 izinli dosyaya konur. Coolify → bot uygulaması → Terminal'de okuyun:
 
 ```
-Panel kurulum bağlantısı: https://api.dijitalsekreterim.com.tr/panel/kurulum?t=...
+cat /app/data/panel-kurulum-baglantisi.txt
 ```
 
 Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işletmeyi seçin. Bağlantı tek kullanımlıktır ve 24 saat geçerlidir; kullanılınca silinir. Süresi dolarsa uygulamayı yeniden başlatın, hâlâ kullanıcı yoksa yeni bağlantı yazılır. Kullanıcı oluştuktan sonra bağlantı üretilmez. Veritabanında bağlantının ve oturumların sadece özetleri (sha256) saklanır.
@@ -75,7 +75,7 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 
 ## Personel
 
-Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı kısa açıklama (ör. "Kadın saç"), aktif/pasif, yapabildiği hizmetler (hiçbiri seçilmezse tüm hizmetler), kendi çalışma saatleri (yoksa işletme saatleri), haftalık izin günü ve izinli tarihler.
+Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı kısa açıklama (ör. "Kadın saç"), aktif/pasif, yapabildiği hizmetler (hiçbiri seçilmezse tüm hizmetler), kendi çalışma saatleri (yoksa işletme saatleri; işletme saatlerinin dışına taşamaz, eski kayıtlar da boş saat hesabında işletme saatleriyle kırpılır), haftalık izin günü ve izinli tarihler.
 
 - **Personel yoksa** her şey eskisi gibi: tek takvim, işletme saatleri.
 - **Personel varsa** boş saatler ve çakışma personel bazında hesaplanır: aynı saatte farklı personele ayrı randevu alınabilir, aynı personele alınamaz. Kontrol ve kayıt tek işlemde yapılır, eşzamanlı isteklerde çift randevu oluşmaz. Personel eklenmeden önce alınmış (personelsiz) randevular o saatte tüm personeli meşgul sayar.
@@ -93,6 +93,7 @@ Müşteri soru-cevap yerine WhatsApp içinde açılan tek bir formdan randevu al
 - **Ne zaman gönderilir:** İşletmenin taslak ya da yayınlanmış formu varsa "Randevu al" düğmesi ve "randevu almak istiyorum" gibi ipuçsuz mesajlar "📅 Randevu al" düğmeli form mesajı gönderir. Gün/saat/hizmet yazılmışsa ("yarın 15:00 saç kesimi"), form yoksa ya da gönderilemezse düğmeli/listeli akış aynen çalışır. "Randevularım" ve iptal düğmeli akışta kalır.
 - **Uç nokta:** `POST /flows`. RSA-OAEP (SHA-256) ile AES anahtarı, AES-128-GCM ile gövde çözülür; cevap ters çevrilmiş IV ile şifrelenip base64 düz metin döner. `X-Hub-Signature-256` APP_SECRET ile doğrulanır (hatalıysa 432); şifre çözülemezse 421; geçersiz ya da süresi geçmiş flow_token 427. ping, INIT, data_exchange, BACK ve hata bildirimleri karşılanır.
 - **flow_token:** işletme kimliği + müşteri anahtarı, HMAC-SHA256 ile imzalı, 24 saat geçerli. Sunucu yalnızca kendi ürettiğini kabul eder.
+- **Çift onay koruması:** Aynı formdan aynı onay tekrar gelirse (Meta yeniden denemesi, çift dokunma, sunucu yeniden başlaması) ikinci randevu açılmaz. Kayıt `flow_confirmations` tablosunda tutulur (flow_token'ın yalnızca sha256 özeti), 24 saat sonra silinir.
 - **Anahtarlar:** İlk çalışmada veritabanı klasöründe (`/app/data`) `flows_private.pem` (600 izinli), `flows_public.pem` ve `flows_token.key` (600) üretilir. Repoya ve kayıtlara yazılmaz; kalıcı depolama silinirse yeniden üretilir ve form yeniden kurulmalıdır.
 - **Kurulum (yönetim paneli, yalnızca yönetici):** İşletme düzenleme sayfasında "WhatsApp formu" bölümü: WABA kimliğini kaydedin, "WhatsApp formunu kur" ile public key numaraya yüklenir (`/{PHONE_NUMBER_ID}/whatsapp_business_encryption`), form WABA altında oluşturulur ya da güncellenir ve uç nokta bağlanır; Meta'nın doğrulama hataları ekranda gösterilir. "Yayınla" geri alınamaz ve onay kutusu ister; yayınlanan form değiştirilemediği için sonraki kurulum yeni bir taslak oluşturur. Graph API çağrıları sunucudaki `WHATSAPP_TOKEN` ile yapılır.
 
@@ -104,6 +105,8 @@ Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya
 
 - `npm start`: botu başlatır
 - `npm test`: testleri çalıştırır
+- `TZ=America/New_York npm test`: sunucu saat diliminden bağımsızlığı doğrular
+- Zamanlama özellik testi (`test/zamanlama-ozellik.test.js`): tohumlu 2000 rastgele işletme ve randevu dizisi. Başka tohumla: `ZAMANLAMA_TOHUM=7 ZAMANLAMA_TUR_SAYISI=10000 node --test test/zamanlama-ozellik.test.js`; tek turu yeniden çalıştırmak için `ZAMANLAMA_TUR=33`.
 
 ## Klasörler
 

@@ -10,7 +10,7 @@ function safeEqual(a, b) {
 }
 const db_ = require("./src/db");
 const { handleMessage } = require("./src/flow");
-const { log, validSignature, sendText, sendTemplate, extractMessages } = require("./src/whatsapp");
+const { log, validSignature, sendText, sendTemplate, extractMessages, inboundLogLine } = require("./src/whatsapp");
 const reminders = require("./src/reminders");
 const notify = require("./src/notify");
 const backup = require("./src/backup");
@@ -60,6 +60,7 @@ notify.configure({
 const sendIfConnected = (pnid, fn) => (yonetim.isMetaNumberId(pnid) ? fn() : Promise.resolve(false));
 const panel = createPanel(db, {
   log,
+  setupLinkDir: path.dirname(process.env.DB_PATH || path.join(__dirname, "data", "bot.db")), // kurulum bağlantısı kayda değil dosyaya
   sendText: WHATSAPP_TOKEN ? (pnid, to, body) => sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : null,
   flows: { publicPem: flowKeys && flowKeys.publicPem, graphToken: WHATSAPP_TOKEN },
 });
@@ -95,7 +96,7 @@ async function processWebhook(payload) {
     }
     db_.upsertCustomer(db, business.id, { key: m.from, phone: m.phone, name: m.name }, now);
     reminders.touchInbound(db, business.id, m.from, now);
-    log(`[${business.name}] Gelen:`, notify.maskPhone(m.from), "->", m.text || `[${m.type}]`, m.debugShape);
+    log(`[${business.name}] Gelen:`, inboundLogLine(m), m.debugShape); // mesaj metni kayda yazılmaz (KVKK)
     // Deneme süresi biten / askıdaki işletmede kibar bir "işletmeyi arayın" cevabı gider
     const replies = yonetim.inboundReplies(db, business, m, now);
     for (const r of replies) await sendText(WHATSAPP_TOKEN, m.phoneNumberId, m.sendTo || m.from, r);

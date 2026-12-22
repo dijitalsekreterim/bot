@@ -1,6 +1,8 @@
 // İşletme sahibi paneli: /panel altındaki tüm istekler buradan geçer.
 // Ek paket yok: node:http istek/yanıt nesneleri, node:sqlite ve node:crypto.
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const db_ = require("../db");
 const pdb = require("./db");
 const auth = require("./auth");
@@ -46,6 +48,7 @@ const FLASH = {
   iptal_bildirilemedi:
     "Randevu iptal edildi ancak WhatsApp bildirimi gönderilemedi (müşteri son 24 saatte yazmamış olabilir). Müşteriyi arayarak haber verebilirsiniz.",
   iptal_yok: "Bu randevu bulunamadı ya da artık iptal edilemiyor.",
+  iptal_gecmis: "Başlama saati geçmiş randevular iptal edilemez.",
   eklendi: "Randevu eklendi.",
   hizmet_eklendi: "Hizmet eklendi.",
   hizmet_guncellendi: "Hizmet güncellendi.",
@@ -56,7 +59,7 @@ const FLASH = {
 };
 
 Object.assign(FLASH, YON_FLASH, staffPage.FLASH);
-const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok", "personel_pasif_randevulu"]);
+const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları
@@ -153,7 +156,23 @@ function createPanel(db, opts = {}) {
   flows.migrate(db); // WhatsApp formu (Flow) alanları
   kurulum.migrate(db); // kurulum sihirbazı alanları
   const setupToken = pdb.issueSetupToken(db, now());
-  if (setupToken) log(`Panel kurulum bağlantısı: ${base}/panel/kurulum?t=${setupToken}`);
+  // Kurulum bağlantısı kayda yazılmaz (anahtar içerir): yalnızca oluşturulduğu yazılır, bağlantı veritabanı
+  // klasöründe 600 izinli bir dosyaya konur (Coolify → Terminal: cat /app/data/panel-kurulum-baglantisi.txt).
+  if (setupToken) {
+    let where = "";
+    if (opts.setupLinkDir) {
+      try {
+        const file = path.join(opts.setupLinkDir, "panel-kurulum-baglantisi.txt");
+        fs.mkdirSync(opts.setupLinkDir, { recursive: true });
+        fs.writeFileSync(file, `${base}/panel/kurulum?t=${setupToken}\n`, { mode: 0o600 });
+        fs.chmodSync(file, 0o600);
+        where = ` Bağlantı ${file} dosyasında (tek kullanımlık, 24 saat geçerli).`;
+      } catch (e) {
+        where = " Bağlantı dosyaya yazılamadı: " + e.message;
+      }
+    }
+    log(`Panel kurulum bağlantısı oluşturuldu.${where}`);
+  }
 
   // Giriş sınırı: hatalı denemeler e-posta+IP çiftine göre sayılır (15 dakikada 5), böylece saldırgan
   // kendi adresinden sahibini kilitleyemez. E-posta başına daha yüksek bir üst sınır (30) dağıtık
@@ -270,10 +289,11 @@ function createPanel(db, opts = {}) {
 
     if ((mm = /^\/panel\/randevular\/(\d{1,12})\/iptal$/.exec(path))) {
       const appt = pdb.getAppointment(db, bid, Number(mm[1]));
-      if (!appt || appt.status !== "confirmed" || appt.end_ms <= t) return r.redirect("/panel/randevular?m=iptal_yok");
+      if (!appt || appt.status !== "confirmed") return r.redirect("/panel/randevular?m=iptal_yok");
+      if (appt.start_ms <= t) return r.redirect("/panel/randevular?m=iptal_gecmis");
       const target = notifyTarget(appt);
       if (method === "GET") return r.send(200, views.cancelPage(ctx, { appt, canNotify: !!target }));
-      if (!pdb.cancelByOwner(db, bid, appt.id)) return r.redirect("/panel/randevular?m=iptal_yok");
+      if (!pdb.cancelByOwner(db, bid, appt.id, t)) return r.redirect("/panel/randevular?m=iptal_yok");
       log(`[${business.name}] Panelden iptal: randevu #${appt.id}`);
       notify.emit(db, { type: "cancelled", businessId: bid, appointmentId: appt.id, source: "panel", nowMs: t });
       if (body.notify !== "1" || !target) return r.redirect("/panel/randevular?m=iptal");
@@ -414,7 +434,7 @@ function createPanel(db, opts = {}) {
     const page = (status, error) => r.send(status, views.loginPage({ csrf: pre, email, error }));
     const pairKey = `${email}|${ip}`;
     if (emailIpLimiter.blocked(pairKey, t) || emailLimiter.blocked(email, t) || ipLimiter.blocked(ip, t)) {
-      log(`Panel girişi sınırlandı (çok fazla başarısız deneme), IP ${ip}`);
+      log(`Panel girişi sınırlandı (çok fazla başarısız deneme), IP ${auth.maskIp(ip)}`);
       return page(429, "Çok fazla başarısız deneme. Lütfen 15 dakika sonra tekrar deneyin.");
     }
     // Deneme, şifre kontrolünden (await) ÖNCE sayılır; yoksa aynı anda gönderilen çok sayıda

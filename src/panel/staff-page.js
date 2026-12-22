@@ -51,6 +51,24 @@ function parseDates(text, nowMs) {
   return { dates: [...out].sort() };
 }
 
+// Personelin kendi saatleri işletmenin o günkü saatlerinin içinde mi? Değilse ilk hatayı döndürür.
+// Her personel aralığı işletmenin tek bir aralığına sığmalı (öğle arası gibi boşluklara taşamaz).
+const showClose = (v) => (v === "24:00" ? "24:00" : v);
+function hoursOutsideBusiness(staffHours, businessHours) {
+  for (const d of DAY_ORDER) {
+    const mine = (staffHours && staffHours[String(d)]) || [];
+    if (!mine.length) continue;
+    const biz = (businessHours && businessHours[String(d)]) || [];
+    if (!biz.length) return `${GUNLER[d]}: işletme bu gün kapalı. Personelin bu günkü saatini "Kapalı" yapın ya da önce işletmenin çalışma saatlerini değiştirin.`;
+    const fits = mine.every(([o, c]) => biz.some(([bo, bc]) => o >= bo && c <= bc));
+    if (!fits) {
+      const list = biz.map(([bo, bc]) => `${bo}–${showClose(bc)}`).join(", ");
+      return `${GUNLER[d]}: personelin saatleri işletmenin çalışma saatleri içinde olmalı (${list}).`;
+    }
+  }
+  return null;
+}
+
 function validate(db, business, body, { currentId = null, nowMs, parseHoursForm }) {
   const services = pdb.listServices(db, business.id);
   const values = {
@@ -73,6 +91,10 @@ function validate(db, business, body, { currentId = null, nowMs, parseHoursForm 
   if (values.description.length > DESC_MAX) return fail(`Açıklama en fazla ${DESC_MAX} karakter olabilir.`);
   if (!/^\d{1,3}$/.test(values.sort)) return fail("Sıra 0 ile 999 arasında bir tam sayı olmalı.");
   if (values.own_hours && hp.error) return fail(hp.error);
+  if (values.own_hours) {
+    const outside = hoursOutsideBusiness(hp.hours, business.hours);
+    if (outside) return fail(outside);
+  }
   const pd = parseDates(values.off_dates, nowMs);
   if (pd.error) return fail(pd.error);
   return {
@@ -229,4 +251,4 @@ function handle(r, ctx, { db, path, method, body, t, helpers }) {
   return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/personel", label: "Personele dön" }));
 }
 
-module.exports = { handle, FLASH, parseDates };
+module.exports = { handle, FLASH, parseDates, hoursOutsideBusiness };

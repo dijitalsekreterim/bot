@@ -21,7 +21,7 @@ function migrate(db) {
     CREATE TABLE IF NOT EXISTS reminders_sent (
       appointment_id INTEGER NOT NULL,
       kind TEXT NOT NULL,
-      result TEXT NOT NULL,          -- sent | template | skipped | failed
+      result TEXT NOT NULL,          -- sent | template | skipped | failed | paused (işletme askıda)
       sent_ms INTEGER NOT NULL,
       PRIMARY KEY (appointment_id, kind)
     );
@@ -102,11 +102,63 @@ function markReminder(db, appointmentId, kind, result, nowMs) {
   );
 }
 
+// Askıdaki / denemesi biten işletmenin hatırlatması gönderilmez ve "başarısız" sayılmaz: "paused" olarak bekler.
+// İşletme yeniden açıldığında randevusu hâlâ gelecekteyse kayıt silinir ve hatırlatma normal zamanında tekrar
+// denenir; randevu geçmişse, iptal edildiyse ya da 24 saatlik hatırlatmanın zamanı geçtiyse "skipped" olur.
+// Önceki sürümde askı yüzünden "failed" yazılmış kayıtlar da (işletme hâlâ askıdaysa) "paused" sayılır.
+const defaultIsBlocked = (b, nowMs) => require("./yonetim").isBlocked(b, nowMs);
+
+function resumePaused(db, nowMs, isBlocked, log) {
+  const rows = db
+    .prepare(
+      `SELECT r.appointment_id, r.kind, r.result, a.status, a.start_ms, a.business_id
+       FROM reminders_sent r JOIN appointments a ON a.id = r.appointment_id
+       WHERE r.result = 'paused' OR (r.result = 'failed' AND a.status = 'confirmed' AND a.start_ms > ?)`
+    )
+    .all(nowMs);
+  if (!rows.length) return;
+  const blocked = blockedCheck(db, nowMs, isBlocked);
+  const setResult = db.prepare("UPDATE reminders_sent SET result = ?, sent_ms = ? WHERE appointment_id = ? AND kind = ?");
+  const remove = db.prepare("DELETE FROM reminders_sent WHERE appointment_id = ? AND kind = ?");
+  for (const r of rows) {
+    const isBlockedNow = blocked(r.business_id);
+    if (r.result === "failed") {
+      if (isBlockedNow) setResult.run("paused", nowMs, r.appointment_id, r.kind); // eski sürümden kalan askı kaydı
+      continue;
+    }
+    if (isBlockedNow) continue;
+    const tooLate = r.status !== "confirmed" || r.start_ms <= nowMs || (r.kind === "24h" && r.start_ms - nowMs <= 2 * HOUR_MS);
+    if (tooLate) setResult.run("skipped", nowMs, r.appointment_id, r.kind);
+    else remove.run(r.appointment_id, r.kind);
+    log(`Hatırlatma ${r.kind} #${r.appointment_id} işletme açıldı -> ${tooLate ? "skipped" : "yeniden denenecek"}`);
+  }
+}
+
+// İşletme başına bir kez okunur (aynı tur içinde)
+function blockedCheck(db, nowMs, isBlocked) {
+  const cache = new Map();
+  const get = db.prepare("SELECT * FROM businesses WHERE id = ?");
+  return (businessId) => {
+    if (!cache.has(businessId)) {
+      const b = get.get(businessId);
+      cache.set(businessId, !b || !!isBlocked(b, nowMs));
+    }
+    return cache.get(businessId);
+  };
+}
+
 // Hatırlatmaları gönderir. send: { text(pnid, to, body), template(pnid, to, name, lang, params) } -> Promise<boolean>
-async function runReminders(db, nowMs, send, { template = process.env.REMINDER_TEMPLATE, lang = "tr", log = () => {} } = {}) {
+async function runReminders(db, nowMs, send, { template = process.env.REMINDER_TEMPLATE, lang = "tr", log = () => {}, isBlocked = defaultIsBlocked } = {}) {
+  resumePaused(db, nowMs, isBlocked, log);
   const due = dueReminders(db, nowMs);
+  const blocked = blockedCheck(db, nowMs, isBlocked);
   for (const r of due) {
     let result;
+    if (blocked(r.business_id)) {
+      markReminder(db, r.id, r.kind, "paused", nowMs);
+      log(`Hatırlatma ${r.kind} #${r.id} -> paused (işletme askıda ya da denemesi bitmiş)`);
+      continue;
+    }
     if (r.inWindow) {
       result = (await send.text(r.phone_number_id, r.known_phone || r.customer_phone, reminderText(r, nowMs))) ? "sent" : "failed";
     } else if (template) {
