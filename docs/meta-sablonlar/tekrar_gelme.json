@@ -1,0 +1,14 @@
+{
+  "name": "tekrar_gelme",
+  "language": "tr",
+  "category": "MARKETING",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "Merhaba, {{1}} olarak yazıyoruz. {{2}} zamanınız geldi; uygun bir gün için buradan randevu alabilirsiniz.",
+      "example": { "body_text": [["Örnek Kuaför", "Saç kesimi"]] }
+    },
+    { "type": "FOOTER", "text": "Bu mesajları almak istemiyorsanız DUR yazın." },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Randevu al" }] }
+  ]
+}

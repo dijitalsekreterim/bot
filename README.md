@@ -26,6 +26,7 @@ Gizli bilgiler koda yazılmaz:
 - `DEMO_PHONE_NUMBER_ID`: Test numarasının "Phone number ID"si. Girilirse bu numaraya "Demo Kuaför" adlı örnek işletme ve 3 hizmet otomatik eklenir.
 - `DEMO_BUSINESS_NAME` (isteğe bağlı): Örnek işletmenin adı
 - `REMINDER_TEMPLATE` (isteğe bağlı): Meta'da onaylanmış hatırlatma şablonunun adı (Türkçe, gövdede 3 değişken: {{1}} işletme, {{2}} gün ve saat, {{3}} hizmet). Girilmezse müşteri son 24 saatte yazmadıysa hatırlatma atlanır.
+- `REBOOK_TEMPLATE` (isteğe bağlı): Tekrar gelme hatırlatması şablonunun adı (pazarlama kategorisi; İYS ve onay gerekir). Girilmezse gönderilmez.
 - `REMINDER_TEMPLATE_V2` (isteğe bağlı): Geliyorum / Ertele / İptal hızlı yanıt düğmeli hatırlatma şablonunun adı (taslak: `docs/meta-sablonlar/randevu_hatirlatma_v2.json`). Girilirse pencere dışında `REMINDER_TEMPLATE` yerine bu kullanılır.
 
 ## Hatırlatmalar
@@ -108,6 +109,15 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 - **Gün sonu:** Toplam, ödeme yöntemine ve personele göre dağılım, personel prim yüzdesi girildiyse tahmini prim. "Excel için indir (CSV)" (noktalı virgüllü, telefon içermez, formül enjeksiyonuna karşı kaçışlı).
 - **İstatistik:** Bugün / bu hafta / bu ay: doluluk %, beklenen ciro (hizmet fiyatlarından), gerçekleşen ciro (kasa), gün × saat yoğunluk tablosu, en çok yapılan hizmetler, sadık müşteriler, gelmeme oranı, randevunun kaynağı (bot / panel / şimdi geldi).
 - Veritabanı (eklemeli): `customer_cards`, `payments` tabloları, `staff.prim_yuzde`. Kod: `src/kasa.js`, `src/panel/rapor-page.js`.
+
+## Bekleme listesi, tekrar gelme, Takvimime ekle ve randevu bağlantısı
+
+- **Bekleme listesi:** Müşterinin istediği gün doluysa gün listesinin başında "🔔 Yer açılırsa haber ver" çıkar (müşteri başına en fazla 3 gün). Bir randevu iptal edilince (bot, panel, Ertele) bot, aynı gün ve hizmet için bekleyen ve son 24 saatte yazmış **ilk** müşteriye "✅ Bu saati al" düğmeli mesaj gönderir; saati ilk onaylayan alır (`booking.tryBook` işlemi). Pencere içinde kimse yoksa mesaj gitmez; kayıt panelde **Bekleyenler** sayfasında wa.me bağlantısıyla kalır.
+- **Tekrar gelme:** Hizmet formunda "Tekrar gelme hatırlatması" (2–12 hafta). Süresi dolan ve yaklaşan randevusu olmayan müşteriler Bekleyenler sayfasında listelenir. `REBOOK_TEMPLATE` girilirse her ziyaret için bir kez şablon gönderilir (taslak ve pazarlama / İYS notu: `docs/meta-sablonlar/`).
+- **Aynısını tekrar al:** Daha önce gelmiş müşteri selamlayınca menüde "🔁 Aynısını tekrar al" çıkar; aynı hizmet ve (hâlâ yapıyorsa) aynı personelle en yakın boş saatin özeti gelir, tek onayla kaydedilir.
+- **Takvimime ekle:** Sohbetten alınan randevunun onay mesajında "📅 Takvimime ekle" düğmesi: `/ics/<rastgele anahtar>.ics` (bağlantıda kişisel veri yok; 2 saat önce uyarı içerir).
+- **Randevu bağlantısı ve QR:** Panel → Randevu linki: `https://api.dijitalsekreterim.com.tr/r/<kısa ad>` → `wa.me/<işletmenin WhatsApp numarası>?text=Merhaba, randevu almak istiyorum`. Kısa ad Türkçe harflere uygun üretilir, benzersizdir ve değiştirilebilir. QR kod ve yazdırılabilir A5 afiş. Numara (yönetimde `wa_phone`) girilmemişse bağlantı "yakında" yazar.
+- Veritabanı (eklemeli): `waitlist`, `rebook_sent` tabloları, `services.rebook_weeks`, `appointments.ics_token`, `businesses.slug`. Kod: `src/bekleme.js`, `src/panel/bekleme-page.js`.
 
 ## Personel
 

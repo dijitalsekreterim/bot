@@ -104,6 +104,8 @@ const TABS = [
   ["musteriler", "/panel/musteriler", "Müşteriler"],
   ["kasa", "/panel/gun-sonu", "Gün sonu"],
   ["istatistik", "/panel/istatistik", "İstatistik"],
+  ["bekleyenler", "/panel/bekleyenler", "Bekleyenler"],
+  ["link", "/panel/randevu-linki", "Randevu linki"],
   ["ayarlar", "/panel/ayarlar", "Ayarlar"],
 ];
 
@@ -380,6 +382,8 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}
 <div class="row"><div><label for="active_before_min">Uygulama (dk)</label><input id="active_before_min" type="number" name="active_before_min" value="${values.active_before_min ?? ""}" min="5" max="240"></div>
 <div><label for="wait_min">Bekleme (dk)</label><input id="wait_min" type="number" name="wait_min" value="${Number(values.wait_min) > 0 ? values.wait_min : ""}" min="5" max="240"></div>
 <div><label for="active_after_min">Bitiriş (dk)</label><input id="active_after_min" type="number" name="active_after_min" value="${hasWait ? values.active_after_min ?? 0 : ""}" min="0" max="240"></div></div></div>
+<label for="rebook_weeks">Tekrar gelme hatırlatması</label><select id="rebook_weeks" name="rebook_weeks"><option value="">Yok</option>${[2, 3, 4, 5, 6, 8, 10, 12].map((w) => html`<option value="${w}"${raw(Number(values.rebook_weeks) === w ? " selected" : "")}>${w} hafta sonra</option>`)}</select>
+<p class="muted">Seçerseniz bu süre dolan ve yeni randevusu olmayan müşteriler "Bekleyenler" sayfasında listelenir.</p>
 <div class="actions"><button class="btn" type="submit">Kaydet</button><a class="btn ghost" href="/panel/hizmetler">Vazgeç</a></div></form>`;
   return layout({ ...ctx, active: "hizmetler" }, id ? "Hizmeti düzenle" : "Hizmet ekle", body);
 }

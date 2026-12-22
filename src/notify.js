@@ -280,9 +280,19 @@ function emitQuestion(db, ev) {
 }
 
 // Randevu oluşturulan/iptal edilen yerlerden çağrılır. Hemen döner; hiçbir zaman hata fırlatmaz.
+// İptalde boşalan saat, bekleme listesindeki uygun müşteriye teklif edilir (src/bekleme.js).
 function emit(db, ev) {
   try {
     if (!config.sender) return;
+    if (ev && ev.type === "cancelled") {
+      const w = new Promise((resolve) => setImmediate(resolve))
+        .then(() => require("./bekleme").processCancel(db, { ...ev, nowMs: ev.nowMs || config.now() }, config.sender, config.log))
+        .catch((e) => {
+          try { config.log("Bekleme listesi teklifi gönderilemedi:", e && e.message); } catch {}
+        })
+        .finally(() => pending.delete(w));
+      pending.add(w);
+    }
     const p = new Promise((resolve) => setImmediate(resolve))
       .then(() => handleEvent(db, ev))
       .catch((e) => {

@@ -18,3 +18,9 @@ Bu klasördeki dosyalar Meta'ya gönderilecek şablonların taslağıdır. Kod b
 5. Onay gelince Coolify'da bot uygulamasına `REMINDER_TEMPLATE_V2=randevu_hatirlatma_v2` ekle ve yeniden yayınla.
 
 Not: Bu şablon her işletmenin kendi WhatsApp hesabında (WABA) onaylı olmalıdır. Şablonu biz göndermedik; Meta'ya gönderim ve onay sizde.
+
+## tekrar_gelme (tekrar gelme hatırlatması)
+
+- Kategori büyük olasılıkla **Marketing** (pazarlama) olur: Meta "zamanınız geldi" mesajını hizmet değil tanıtım sayabilir. Pazarlama mesajı için müşterinin onayı ve İYS kaydı gerekir; ret (DUR) seçeneği metinde olmalı. Hukuki görüş almadan açmayın.
+- Değişkenler: `{{1}}` işletme adı, `{{2}}` hizmet adı.
+- Onaylanırsa Coolify'da `REBOOK_TEMPLATE=tekrar_gelme`. Girilmezse hiçbir mesaj gitmez; liste panelde "Bekleyenler" sayfasında wa.me bağlantısıyla kalır.

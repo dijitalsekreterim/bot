@@ -28,6 +28,7 @@ const { createHizliPage } = require("./hizli-page");
 const katilim = require("../katilim");
 const sorularPage = require("./sorular-page");
 const raporPage = require("./rapor-page");
+const beklemePage = require("./bekleme-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
@@ -66,6 +67,7 @@ const FLASH = {
   eklendi: "Randevu eklendi.",
   katilim: "Kaydedildi.",
   kart: "Müşteri kartı kaydedildi.",
+  link: "Randevu bağlantınız güncellendi.",
   odeme: "Ödeme kasaya kaydedildi.",
   odeme_hata: "Tutar ya da ödeme yöntemi geçersiz. Örn. 400 ya da 450,50 yazın ve bir yöntem seçin.",
   odeme_yok: "Bu randevuya ödeme girilemez (henüz başlamamış ya da iptal edilmiş).",
@@ -397,6 +399,10 @@ function createPanel(db, opts = {}) {
       return r.redirect(`/panel/randevular?m=${ok ? "iptal_bildirildi" : "iptal_bildirilemedi"}`);
     }
 
+    if (beklemePage.PATHS.test(path)) {
+      const done = beklemePage.handle(r, ctx, { db, path, method, body, t });
+      if (done !== null) return done;
+    }
     if (raporPage.PATHS.test(path)) {
       const done = raporPage.handle(r, ctx, { db, path, method, body, url, t });
       if (done !== null) return done;
@@ -416,7 +422,8 @@ function createPanel(db, opts = {}) {
       if (method === "GET") return r.send(200, views.serviceFormPage(ctx, {}));
       const v = validateService(body);
       if (v.error) return r.send(400, views.serviceFormPage(ctx, { values: v.values, error: v.error }));
-      pdb.addService(db, bid, v.service);
+      const newId = pdb.addService(db, bid, v.service);
+      saveRebook(newId, body.rebook_weeks);
       return r.redirect("/panel/hizmetler?m=hizmet_eklendi");
     }
     if ((mm = /^\/panel\/hizmetler\/(\d{1,12})$/.exec(path))) {
@@ -426,6 +433,7 @@ function createPanel(db, opts = {}) {
       const v = validateService(body);
       if (v.error) return r.send(400, views.serviceFormPage(ctx, { id: s.id, values: v.values, error: v.error }));
       pdb.updateService(db, bid, s.id, v.service);
+      saveRebook(s.id, body.rebook_weeks);
       return r.redirect("/panel/hizmetler?m=hizmet_guncellendi");
     }
     if ((mm = /^\/panel\/hizmetler\/(\d{1,12})\/durum$/.exec(path)) && method === "POST") {
@@ -644,6 +652,12 @@ function createPanel(db, opts = {}) {
       grp.items.push(a);
     }
     return r.send(200, views.appointmentsPage(ctx, { filter, groups, counts, nowMs: t, staff, staffId, toggle: calendar.viewToggle("liste", staffId != null ? `&p=${staffId}` : "") }));
+  }
+
+  // Hizmetin "tekrar gelme" süresi (hafta): listeden biri ya da boş (kapalı)
+  function saveRebook(serviceId, v) {
+    const w = intIn(v, 1, 52);
+    db.prepare("UPDATE services SET rebook_weeks = ? WHERE id = ?").run(w && require("../bekleme").REBOOK_OPTIONS.includes(w) ? w : null, serviceId);
   }
 
   function newAppointment(r, ctx, method, body, t, url) {
