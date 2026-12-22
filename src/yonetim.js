@@ -237,6 +237,7 @@ function listBusinessesAdmin(db, nowMs) {
 // ---- Kullanıcılar
 const getRole = (db, userId) => {
   const u = db.prepare("SELECT role FROM panel_users WHERE id = ?").get(userId);
+  if (u && u.role === "personel") return "personel"; // yalnızca kendi takvimi (src/panel/personel-giris.js)
   return u && u.role === "admin" ? "admin" : "owner";
 };
 const setRole = (db, userId, role) => db.prepare("UPDATE panel_users SET role = ? WHERE id = ?").run(role === "admin" ? "admin" : "owner", userId);

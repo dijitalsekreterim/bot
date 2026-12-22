@@ -146,6 +146,13 @@ Panel → Ayarlar → "Güzellik merkezi özellikleri" ile açılır; kayıtta "
 - **Dolu saatler:** freeBusy, işletme başına 2 dakikalık önbellekle (her gelen WhatsApp mesajından önce ve her dakika) okunur; boş saat hesabından ve bot / WhatsApp formu kaydından düşülür (kayıt işlemi önbellekteki son veriyle yeniden kontrol eder). Bizim Google'a eklediğimiz randevular çift sayılmaz. Google'a ulaşılamazsa yalnızca kendi verimiz kullanılır. Sahibin panelden girdiği randevu Google'daki dolu saati yok sayabilir.
 - Veritabanı (eklemeli): `google_links`, `google_oauth_state`, `google_queue` tabloları, `appointments.google_event_id`, `businesses.google_bar_hidden`. Kod: `src/google-takvim.js`, `src/panel/google-page.js`.
 
+## Personel girişi ve paneli ana ekrana ekleme
+
+- **Personel girişi:** Panel → Personel → personelin kartında "Panel girişi daveti oluştur". Tek kullanımlık, 72 saat geçerli bağlantı ("WhatsApp'tan gönder" düğmesiyle). Personel bağlantıyı açıp e-posta ve şifresini belirler; hesabı "personel" rolündedir ve personel kaydına bağlıdır. Yalnızca kendi takvimini ("Takvimim") görür, kendine randevu ekler, kendi randevusunda Geldi / Gelmedi ve (güzellik merkezinde) atış kaydı girer, kendi şifresini değiştirir. Ayarlar, hizmetler, personel, müşteriler, kasa, istatistik, abonelik ve iptal kapalıdır; başka personelin randevusu (ve müşterisinin telefonu) hiç görünmez. Personel pasif yapılırsa paneli açılmaz; "Girişi kaldır" hesabı ve oturumlarını siler.
+- **Ana ekrana ekle (PWA):** `/panel/manifest.webmanifest`, `/panel/sw.js` (kapsam `/panel/`), `/panel/cevrimdisi` ve simgeler (paket ya da ikili dosya olmadan bellekte üretilen PNG). Hizmet çalışanı panel sayfalarını önbelleğe almaz (kişisel veri); bağlantı yokken yalnızca çevrimdışı sayfasını gösterir. Randevular sayfasında Türkçe "ana ekranınıza ekleyin" ipucu (kullanıcı başına kapatılabilir). Kayıt betiği yalnızca randevular sayfasında yüklenir; kurulum sihirbazı JavaScript'siz kalır.
+- **Web Push yok:** Yeni randevu bildirimi için tarayıcı bildirimi (VAPID + aes128gcm) bu sürümde yapılmadı; sahip bildirimleri WhatsApp'tan gelmeye devam ediyor.
+- Veritabanı (eklemeli): `panel_users.staff_id`, `panel_users.pwa_hint_hidden`, `panel_tokens.staff_id`. Kod: `src/panel/personel-giris.js`, `src/panel/pwa.js`.
+
 ## Personel
 
 Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı kısa açıklama (ör. "Kadın saç"), aktif/pasif, yapabildiği hizmetler (hiçbiri seçilmezse tüm hizmetler), kendi çalışma saatleri (yoksa işletme saatleri; işletme saatlerinin dışına taşamaz, eski kayıtlar da boş saat hesabında işletme saatleriyle kırpılır), haftalık izin günü ve izinli tarihler.
