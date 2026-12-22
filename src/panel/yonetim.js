@@ -38,7 +38,7 @@ const FLASH = {
 
 // Askıdaki / süresi dolmuş işletmede izin verilen istekler (görüntüleme + hesap güvenliği)
 const READ_PAGES = new Set(["/panel", "/", "/panel/randevular", "/panel/hizmetler", "/panel/personel", "/panel/saatler", "/panel/ayarlar", "/panel/bilgiler", "/panel/bildirimler", "/panel/sifre", "/panel/abonelik", "/panel/kurulum"]);
-const WRITE_OK = new Set(["/panel/cikis", "/panel/sifre", "/panel/kurulum/gizle"]);
+const WRITE_OK = new Set(["/panel/cikis", "/panel/sifre", "/panel/kurulum/gizle", "/panel/rehber"]); // rehber: yalnızca tur durumu
 const READ_RE = /^\/panel\/(randevular\/\d{1,12}|kurulum\/(adres|saatler|hizmetler|dene|tamam))$/; // kurulum sihirbazı salt okunur açılır
 const allowedWhenBlocked = (path, method) => (method === "GET" ? READ_PAGES.has(path) || READ_RE.test(path) : WRITE_OK.has(path));
 

@@ -1,5 +1,6 @@
 // Panel: /panel/bildirimler — işletme sahibine WhatsApp bildirim ayarları ve test bildirimi.
 const notify = require("../notify");
+const rehber = require("../rehber");
 const { html, raw, layout, csrfField } = require("./views");
 
 const FLASH = {
@@ -40,7 +41,7 @@ ${box("notify_daily_summary", "Her sabah 08:00'de günün randevu listesini gön
 <p class="muted">Panelden kendi yaptığınız iptaller için bildirim gönderilmez.</p>
 <button class="btn block" type="submit">Kaydet</button></form>
 <div class="card"><p><b>Önemli:</b> ${HINT}</p>
-<form method="post" action="/panel/bildirimler/test">${csrfField(ctx.csrf)}<button class="btn ghost" type="submit">Test bildirimi gönder</button></form></div>`;
+<form method="post" action="/panel/bildirimler/test">${csrfField(ctx.csrf)}<button class="btn ghost" type="submit" data-takvi="test">Test bildirimi gönder</button></form></div>`;
   return layout({ ...ctx, active: "bildirimler" }, "Bildirimler", body);
 }
 
@@ -54,6 +55,7 @@ async function handle(r, ctx, { db, path, method, body, url, t }) {
   if (path === "/panel/bildirimler/test") {
     if (method !== "POST") return r.redirect("/panel/bildirimler");
     const result = await notify.sendTest(db, bid, t);
+    if (result === "sent" || result === "template") rehber.markTest(db, bid, t); // kurulum rehberinin 6. adımı
     const key = FLASH[`test_${result}`] ? `test_${result}` : "test_failed";
     return r.redirect(`/panel/bildirimler?m=${key}`);
   }

@@ -4,7 +4,7 @@
 const staffMod = require("../staff");
 const pdb = require("./db");
 const nlu = require("../nlu");
-const { html, raw, layout, csrfField, GUNLER, DAY_ORDER } = require("./views");
+const { html, raw, layout, csrfField, GUNLER, DAY_ORDER, takviEmpty } = require("./views");
 const { localParts, startOfLocalDay } = require("../time");
 
 const NAME_MAX = 40;
@@ -136,8 +136,8 @@ ${list.length
 <div class="row" style="flex:0 0 auto"><a class="btn ghost sm" href="/panel/personel/${s.id}">Düzenle</a>
 <form method="post" action="/panel/personel/${s.id}/durum">${csrfField(ctx.csrf)}<input type="hidden" name="active" value="${s.active ? "0" : "1"}"><button class="btn sm${raw(s.active ? " ghost" : "")}" type="submit">${s.active ? "Pasif yap" : "Aktif yap"}</button></form></div></li>`;
     })}</ul>`
-  : html`<div class="card empty">Henüz personel yok.</div>`}
-<div class="actions"><a class="btn accent" href="/panel/personel/yeni">+ Personel ekle</a></div>
+  : takviEmpty("Henüz personel yok. Ekibiniz varsa aşağıdaki düğmeyle Personel ekleyin; tek başınıza çalışıyorsanız gerekmez.")}
+<div class="actions"><a class="btn accent" href="/panel/personel/yeni" data-takvi="personel-ekle">+ Personel ekle</a></div>
 <h2>Müşteriye personel seçtirme</h2>
 ${settingsError ? html`<div class="flash err">${settingsError}</div>` : ""}
 <form class="card" method="post" action="/panel/personel/ayarlar">${csrfField(ctx.csrf)}

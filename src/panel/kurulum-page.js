@@ -2,7 +2,8 @@
 // JavaScript yok (panelin CSP'si sıkı): geçişler CSS görünüm geçişleri (View Transitions) ve
 // anahtar kare animasyonlarıyla yapılır. Tüm değişkenler `html` ile kaçışlanır.
 // POST'larda CSRF router'da kontrol edilir; tüm sorgular giriş yapan işletmeyle sınırlıdır.
-const { html, raw, doc, csrfField, GUNLER, DAY_ORDER } = require("./views");
+const { html, raw, doc, csrfField, GUNLER, DAY_ORDER, takviSvg, TAKVI_HEAD } = require("./views");
+const rehber = require("../rehber");
 const { intIn, clean, validateService, hoursToForm, parseHoursForm } = require("./forms");
 const pdb = require("./db");
 const bizinfo = require("../bizinfo");
@@ -74,6 +75,8 @@ const CSS = `@view-transition{navigation:auto}
 .wz-conf i{position:absolute;width:8px;height:8px;border-radius:2px;background:#F97316;opacity:0;animation:wzc .9s ease-out .3s both}
 .wz-conf i:nth-child(3n){background:#0E7490}.wz-conf i:nth-child(3n+1){background:#FACC15}
 .wz-sum{list-style:none;padding:0;margin:10px 0;font-size:17px}
+.wz-takvi{display:flex;gap:10px;align-items:center;margin:0 0 10px}
+.wz-takvi p{margin:0;background:#fff;border:1px solid #DCE7EA;border-radius:14px;padding:8px 12px;font-weight:600;color:#0B5D74}
 .wz-next{list-style:none;padding:0;margin:0}
 .wz-next li{border-top:1px solid #EEF2F4}
 .wz-next a{display:flex;gap:10px;align-items:center;min-height:52px;padding:6px 0;text-decoration:none;color:#1F2933}
@@ -149,9 +152,18 @@ function wizardDoc(ctx, st, { current, body, toast, from, justDone }) {
 <div class="wz-bar" role="progressbar" aria-label="Kurulum ilerlemesi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${st.percent}"><i style="--from:${fromPct}%;--to:${st.percent}%"></i></div>
 <div class="wz-tb" role="status" aria-live="polite">${toast ? html`<p class="wz-toast">${toast}</p>` : ""}</div>
 <ol class="wz-steps">${list}</ol>
+${takviLine(current, toast)}
 ${blocked ? html`<div class="flash err">Hesabınız şu an görüntüleme modunda; kurulumda değişiklik yapılamaz.</div>` : ""}
 ${body}</main>`;
-  return doc(current === "tamam" ? "Hazırsınız" : "Kurulum", page, raw(`<style>${CSS}</style>`));
+  return doc(current === "tamam" ? "Hazırsınız" : "Kurulum", page, [TAKVI_HEAD, raw(`<style>${CSS}</style>`)]);
+}
+
+// Takvi sihirbazda: 1. adımda el sallar, kaydedilen adımda başparmak + tik, bitişte kutlar
+function takviLine(current, toast) {
+  if (current === "tamam") return html`<div class="wz-takvi">${takviSvg({ pose: "celebrate", hands: true, size: 72 })}<p>${rehber.FINAL}</p></div>`;
+  if (current === "adres") return html`<div class="wz-takvi">${takviSvg({ pose: "wave", hands: true, size: 72 })}<p>${rehber.GREETING}</p></div>`;
+  if (toast) return html`<div class="wz-takvi">${takviSvg({ pose: "thumbs-up", hands: true, size: 64 })}${takviSvg({ pose: "check", hands: true, size: 40 })}</div>`;
+  return "";
 }
 
 const errFor = (errors, key) => (errors && errors[key] ? html`<p class="wz-err" id="e-${key}">${errors[key]}</p>` : "");
