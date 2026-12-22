@@ -51,7 +51,7 @@ test("24 saat kala, müşteri yakın zamanda yazdıysa serbest metin gider; ikin
   await reminders.runReminders(db, now, s, { template: "" });
   assert.equal(s.sent.length, 1);
   assert.equal(s.sent[0].type, "text");
-  assert.match(s.sent[0].body, /Yarın saat 14:00\nDemo Kuaför · Saç kesimi/);
+  assert.match(String(s.sent[0].body), /Yarın saat 14:00\nDemo Kuaför · Saç kesimi/);
   await reminders.runReminders(db, now + 60 * 1000, s, { template: "" });
   assert.equal(s.sent.length, 1);
 });
@@ -80,7 +80,7 @@ test("2 saat kala ikinci hatırlatma 'bugün' diye gider", async () => {
   await reminders.runReminders(db, START - 23 * H, s, { template: "" });
   await reminders.runReminders(db, START - 90 * 60 * 1000, s, { template: "" });
   assert.equal(s.sent.length, 2);
-  assert.match(s.sent[1].body, /Bugün saat 14:00/);
+  assert.match(String(s.sent[1].body), /Bugün saat 14:00/);
 });
 
 test("iptal edilen randevuya hatırlatma gitmez", async () => {

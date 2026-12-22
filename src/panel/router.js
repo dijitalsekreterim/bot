@@ -25,6 +25,7 @@ const odeme = require("../odeme");
 const rehber = require("../rehber");
 const takvi = require("../takvi");
 const { createHizliPage } = require("./hizli-page");
+const katilim = require("../katilim");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
@@ -61,6 +62,8 @@ const FLASH = {
   iptal_yok: "Bu randevu bulunamadı ya da artık iptal edilemiyor.",
   iptal_gecmis: "Başlama saati geçmiş randevular iptal edilemez.",
   eklendi: "Randevu eklendi.",
+  katilim: "Kaydedildi.",
+  katilim_yok: "Bu randevu işaretlenemedi (henüz başlamamış ya da iptal edilmiş olabilir).",
   simdi_geldi: "Randevusuz gelen müşteri takvime şu andan başlayarak eklendi.",
   hizmet_eklendi: "Hizmet eklendi.",
   hizmet_guncellendi: "Hizmet güncellendi.",
@@ -71,7 +74,7 @@ const FLASH = {
 };
 
 Object.assign(FLASH, YON_FLASH, staffPage.FLASH);
-const FLASH_WARN = new Set(["iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
+const FLASH_WARN = new Set(["katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları
@@ -353,7 +356,13 @@ function createPanel(db, opts = {}) {
     if ((mm = /^\/panel\/randevular\/(\d{1,12})$/.exec(path)) && method === "GET") {
       const appt = pdb.getAppointment(db, bid, Number(mm[1]));
       if (!appt) return r.send(404, views.messagePage("Bulunamadı", "Bu randevu bulunamadı.", { href: "/panel/randevular", label: "Randevulara dön" }));
-      return r.send(200, views.detailPage(ctx, { appt, nowMs: t }));
+      return r.send(200, views.detailPage(ctx, { appt, nowMs: t, noShows: katilim.noShowCount(db, bid, appt.customer_phone) }));
+    }
+    // Geldi / Gelmedi (tek dokunuş): yalnızca başlamış, onaylı ve bu işletmeye ait randevu
+    if ((mm = /^\/panel\/randevular\/(\d{1,12})\/(geldi|gelmedi)$/.exec(path)) && method === "POST") {
+      const ok = katilim.mark(db, bid, Number(mm[1]), mm[2], t);
+      const back = body.geri === "liste" ? "/panel/randevular?v=liste&g=gecmis&" : `/panel/randevular/${Number(mm[1])}?`;
+      return r.redirect(`${back}m=${ok ? "katilim" : "katilim_yok"}`);
     }
 
     if ((mm = /^\/panel\/randevular\/(\d{1,12})\/iptal$/.exec(path))) {

@@ -2,9 +2,11 @@
 //
 // WhatsApp kuralı: müşteri son 24 saat içinde yazdıysa serbest metin gönderilebilir.
 // Daha eskiyse sadece Meta'nın onayladığı bir şablon (template) gönderilebilir.
-// REMINDER_TEMPLATE ortam değişkeni girilmişse o şablon kullanılır; girilmemişse
-// pencere dışındaki hatırlatma atlanır ve kayda yazılır.
+// REMINDER_TEMPLATE_V2 (Geliyorum / Ertele / İptal hızlı cevap düğmeli şablon) girilmişse o, yoksa REMINDER_TEMPLATE
+// kullanılır; ikisi de yoksa pencere dışındaki hatırlatma atlanır ve kayda yazılır.
+// Pencere içindeki hatırlatma üç düğmeli etkileşimli mesajdır (gönderilemezse düz metne düşer).
 const { DAY_MS, fmtTime, fmtDate, startOfLocalDay } = require("./time");
+const { buttonsReply } = require("./interactive");
 
 const HOUR_MS = 60 * 60 * 1000;
 const WINDOW_MS = 24 * HOUR_MS;
@@ -88,6 +90,19 @@ function reminderText(r, nowMs) {
   );
 }
 
+// Düğmelerin kimlikleri randevu numarasını taşır: eski bir hatırlatmadaki düğme başka randevuyu etkilemez
+const reminderButtonIds = (id) => [`rm:ok:${id}`, `rm:er:${id}`, `rm:ip:${id}`];
+
+function reminderMessage(r, nowMs) {
+  const body = reminderText(r, nowMs).replace(/\n\nGelemeyecekseniz[^\n]*$/, "\n\nGelebilecek misiniz?");
+  const [ok, er, ip] = reminderButtonIds(r.id);
+  return buttonsReply(body, [
+    { id: ok, title: "✅ Geliyorum", text: "Geliyorum" },
+    { id: er, title: "🔁 Ertele", text: "Ertele (başka saat)" },
+    { id: ip, title: "❌ İptal", text: "İptal" },
+  ]);
+}
+
 // Şablon parametreleri: {{1}} işletme, {{2}} gün ve saat, {{3}} hizmet (personel varsa "Saç kesimi · Ahmet")
 function templateParams(r, nowMs) {
   return [r.business_name, `${dayWord(r.start_ms, nowMs)} ${fmtTime(r.start_ms)}`, r.staff_name ? `${r.service_name} · ${r.staff_name}` : r.service_name];
@@ -148,7 +163,7 @@ function blockedCheck(db, nowMs, isBlocked) {
 }
 
 // Hatırlatmaları gönderir. send: { text(pnid, to, body), template(pnid, to, name, lang, params) } -> Promise<boolean>
-async function runReminders(db, nowMs, send, { template = process.env.REMINDER_TEMPLATE, lang = "tr", log = () => {}, isBlocked = defaultIsBlocked } = {}) {
+async function runReminders(db, nowMs, send, { template = process.env.REMINDER_TEMPLATE, templateV2 = process.env.REMINDER_TEMPLATE_V2, lang = "tr", log = () => {}, isBlocked = defaultIsBlocked } = {}) {
   resumePaused(db, nowMs, isBlocked, log);
   const due = dueReminders(db, nowMs);
   const blocked = blockedCheck(db, nowMs, isBlocked);
@@ -160,7 +175,10 @@ async function runReminders(db, nowMs, send, { template = process.env.REMINDER_T
       continue;
     }
     if (r.inWindow) {
-      result = (await send.text(r.phone_number_id, r.known_phone || r.customer_phone, reminderText(r, nowMs))) ? "sent" : "failed";
+      result = (await send.text(r.phone_number_id, r.known_phone || r.customer_phone, reminderMessage(r, nowMs))) ? "sent" : "failed";
+    } else if (templateV2) {
+      const ok = await send.template(r.phone_number_id, r.known_phone || r.customer_phone, templateV2, lang, templateParams(r, nowMs), reminderButtonIds(r.id));
+      result = ok ? "template" : "failed";
     } else if (template) {
       result = (await send.template(r.phone_number_id, r.known_phone || r.customer_phone, template, lang, templateParams(r, nowMs)))
         ? "template"
@@ -174,4 +192,4 @@ async function runReminders(db, nowMs, send, { template = process.env.REMINDER_T
   return due.length;
 }
 
-module.exports = { migrate, touchInbound, dueReminders, runReminders, reminderText, templateParams, HOUR_MS };
+module.exports = { migrate, touchInbound, dueReminders, runReminders, reminderText, reminderMessage, reminderButtonIds, templateParams, HOUR_MS };

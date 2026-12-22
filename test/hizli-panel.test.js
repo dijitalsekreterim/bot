@@ -293,3 +293,46 @@ test("CSRF olmadan hızlı ekleme reddedilir", async () => {
     assert.equal(r.status, 403);
   } finally { await env.close(); }
 });
+
+// ---- Geldi / Gelmedi (hatırlatma düğmeleri parçası)
+test("geçmiş randevuda tek dokunuşla Geldi / Gelmedi; gelecektekinde ve başka işletmede olmaz", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const s = svc(env, env.A, "Saç kesimi");
+    const sb = svc(env, env.B, "Saç kesimi");
+    const past = localToMs(2026, 12, 21, "09:00");
+    const id = db_.bookAppointment(env.db, { businessId: env.A, serviceId: s.id, phone: "905550000001", name: "X", startMs: past, endMs: past + 30 * 60000, nowMs: past - 86400000 });
+    const fut = localToMs(2026, 12, 22, "12:00");
+    const fid = db_.bookAppointment(env.db, { businessId: env.A, serviceId: s.id, phone: "905550000001", name: "X", startMs: fut, endMs: fut + 30 * 60000, nowMs: NOW });
+    const bid = db_.bookAppointment(env.db, { businessId: env.B, serviceId: sb.id, phone: "905550000002", name: "Y", startMs: past, endMs: past + 30 * 60000, nowMs: past - 86400000 });
+    const d = await c.get(`/panel/randevular/${id}`);
+    assert.match(d.text, /Müşteri geldi mi\?/);
+    const r = await c.post(`/panel/randevular/${id}/gelmedi`, {});
+    assert.equal(r.status, 303);
+    assert.match(r.location, /m=katilim$/);
+    const att = (x) => env.db.prepare("SELECT attendance FROM appointments WHERE id = ?").get(x).attendance;
+    assert.equal(att(id), "gelmedi");
+    assert.match((await c.get(`/panel/randevular/${id}`)).text, /1 randevuya gelmedi/);
+    assert.match((await c.post(`/panel/randevular/${fid}/geldi`, {})).location, /katilim_yok/);
+    assert.equal(att(fid), null);
+    assert.match((await c.post(`/panel/randevular/${bid}/geldi`, {})).location, /katilim_yok/);
+    assert.equal(att(bid), null);
+    // liste görünümünde geçmiş randevuda düğmeler
+    const l = await c.get("/panel/randevular?v=liste&g=gecmis");
+    assert.match(l.text, new RegExp(`action="/panel/randevular/${id}/geldi"`));
+  } finally { await env.close(); }
+});
+
+test("müşteri Geliyorum dediyse panelde işaret görünür", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const s = svc(env, env.A, "Saç kesimi");
+    const fut = localToMs(2026, 12, 22, "12:00");
+    const id = db_.bookAppointment(env.db, { businessId: env.A, serviceId: s.id, phone: "905550000001", name: "X", startMs: fut, endMs: fut + 30 * 60000, nowMs: NOW });
+    env.db.prepare("UPDATE appointments SET customer_confirmed_ms = ? WHERE id = ?").run(NOW, id);
+    assert.match((await c.get(`/panel/randevular/${id}`)).text, /Geliyorum dedi/);
+    assert.match((await c.get("/panel/randevular?v=liste&g=hafta")).text, /Geliyorum dedi/);
+  } finally { await env.close(); }
+});

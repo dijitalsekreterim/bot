@@ -47,22 +47,19 @@ function textPayload(to, text) {
   return { messaging_product: "whatsapp", ...t, type: "text", text: { body: text } };
 }
 
-// Onaylı şablon mesajı (24 saat penceresi dışındaki mesajlar için)
-function templatePayload(to, name, lang, params) {
-  return {
-    messaging_product: "whatsapp",
-    ...target(to),
-    type: "template",
-    template: {
-      name,
-      language: { code: lang },
-      components: params.length ? [{ type: "body", parameters: params.map((t) => ({ type: "text", text: String(t) })) }] : [],
-    },
-  };
+// Onaylı şablon mesajı (24 saat penceresi dışındaki mesajlar için).
+// buttons: şablondaki hızlı cevap düğmelerinin sırayla dönüş değerleri (ör. ["rm:ok:5", ...]); müşteri dokununca
+// bu değer "button" mesajının payload alanında geri gelir.
+function templatePayload(to, name, lang, params, buttons = []) {
+  const components = params.length ? [{ type: "body", parameters: params.map((t) => ({ type: "text", text: String(t) })) }] : [];
+  (buttons || []).forEach((payload, i) =>
+    components.push({ type: "button", sub_type: "quick_reply", index: String(i), parameters: [{ type: "payload", payload: String(payload) }] })
+  );
+  return { messaging_product: "whatsapp", ...target(to), type: "template", template: { name, language: { code: lang }, components } };
 }
 
-async function sendTemplate(token, phoneNumberId, to, name, lang, params) {
-  return postMessage(token, phoneNumberId, templatePayload(to, name, lang, params));
+async function sendTemplate(token, phoneNumberId, to, name, lang, params, buttons = []) {
+  return postMessage(token, phoneNumberId, templatePayload(to, name, lang, params, buttons));
 }
 
 // Düğmeli mesaj (bağlantı uzun adres yerine "⭐ Yorum yaz" gibi bir düğme olarak görünür).
@@ -178,7 +175,11 @@ function extractMessages(payload) {
           const r = i.button_reply || i.list_reply || null;
           text = (r && r.title) || null;
           replyId = (r && r.id) || null; // akış seçimi id ile eşleştirir (başlığa güvenmez)
-        } else if (m.type === "button") text = m.button && m.button.text;
+        } else if (m.type === "button") {
+          // Şablondaki hızlı cevap düğmesi: başlık metin, dönüş değeri (payload) seçim kimliği
+          text = m.button && m.button.text;
+          replyId = (m.button && m.button.payload) || null;
+        }
         // Gönderen: Meta bazen telefon (from/wa_id), bazen sadece kullanıcı kimliği (from_user_id/user_id) yollar.
         // Müşteriyi hep aynı anahtarla tanımak için kullanıcı kimliği varsa o, yoksa telefon kullanılır.
         const only = contacts.length === 1 ? contacts[0] : null;

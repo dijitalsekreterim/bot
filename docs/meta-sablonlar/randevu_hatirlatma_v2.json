@@ -1,0 +1,24 @@
+{
+  "name": "randevu_hatirlatma_v2",
+  "language": "tr",
+  "category": "UTILITY",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "Merhaba, {{1}} randevunuzu hatırlatmak isteriz: {{2}}, {{3}}. Gelebilecek misiniz?",
+      "example": { "body_text": [["Örnek Kuaför", "yarın 14:00", "Saç kesimi"]] }
+    },
+    {
+      "type": "FOOTER",
+      "text": "Aşağıdaki düğmelerden birine dokunabilirsiniz."
+    },
+    {
+      "type": "BUTTONS",
+      "buttons": [
+        { "type": "QUICK_REPLY", "text": "Geliyorum" },
+        { "type": "QUICK_REPLY", "text": "Ertele" },
+        { "type": "QUICK_REPLY", "text": "İptal" }
+      ]
+    }
+  ]
+}

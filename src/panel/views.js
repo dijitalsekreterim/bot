@@ -234,12 +234,22 @@ function statusBadge(a, nowMs) {
   return html`<span class="badge ok">Onaylı</span>`;
 }
 
-function apptItem(a, nowMs) {
+// Başlamış randevuda tek dokunuşla Geldi / Gelmedi; seçili olan dolu görünür
+function attendanceButtons(a, nowMs, csrf, geri = "") {
+  if (a.status !== "confirmed" || a.start_ms > nowMs || !csrf) return "";
+  const btn = (v, label) =>
+    html`<form method="post" action="/panel/randevular/${a.id}/${v}" style="display:inline">${csrfField(csrf)}${geri ? html`<input type="hidden" name="geri" value="${geri}">` : ""}<button class="btn sm${raw(a.attendance === v ? "" : " ghost")}" type="submit" aria-pressed="${a.attendance === v ? "true" : "false"}">${label}</button></form>`;
+  return html`<span class="att">${btn("geldi", "✓ Geldi")} ${btn("gelmedi", "✗ Gelmedi")}</span>`;
+}
+
+const confirmedBadge = (a) => (a.customer_confirmed_ms && a.status === "confirmed" ? html` <span class="badge ok" title="Müşteri hatırlatmada Geliyorum dedi">✓ Geliyorum dedi</span>` : "");
+
+function apptItem(a, nowMs, csrf = null) {
   const canCancel = a.status === "confirmed" && a.start_ms > nowMs;
   return html`<li class="appt${raw(a.status === "cancelled" ? " off" : "")}">
 <div class="t">${fmtTime(a.start_ms)}<small>${fmtTime(a.end_ms)}</small></div>
 <div class="i"><div><b>${a.service_name}</b>${a.staff_name ? html` · ${a.staff_name}` : ""}</div><div>${a.customer_name || a.known_name || "İsimsiz müşteri"}</div><div class="muted">${phoneLabel(a)}</div></div>
-<div class="s">${statusBadge(a, nowMs)}${canCancel ? html`<a class="btn ghost sm" href="/panel/randevular/${a.id}/iptal">İptal et</a>` : ""}</div></li>`;
+<div class="s">${statusBadge(a, nowMs)}${confirmedBadge(a)}${canCancel ? html`<a class="btn ghost sm" href="/panel/randevular/${a.id}/iptal">İptal et</a>` : ""}${attendanceButtons(a, nowMs, csrf, "liste")}</div></li>`;
 }
 
 function appointmentsPage(ctx, { filter, groups, counts, nowMs, staff = [], staffId = null, toggle = "" }) {
@@ -253,7 +263,7 @@ ${staff.length
     )}</div>`
   : ""}
 ${groups.length
-  ? groups.map((g) => html`<h2>${g.label}</h2><ul class="list">${g.items.map((a) => apptItem(a, nowMs))}</ul>`)
+  ? groups.map((g) => html`<h2>${g.label}</h2><ul class="list">${g.items.map((a) => apptItem(a, nowMs, ctx.csrf))}</ul>`)
   : filter === "gecmis"
     ? html`<div class="card empty">Son 30 günde randevu yok.</div>`
     : takviEmpty("Bu aralıkta randevu yok. Telefonla ya da yüz yüze aldığınız randevuyu aşağıdaki düğmeyle ekleyebilirsiniz.")}
@@ -262,11 +272,14 @@ ${groups.length
 }
 
 // Randevu ayrıntısı (takvimde kutuya dokununca); iptal edilebiliyorsa mevcut iptal ekranına bağlantı
-function detailPage(ctx, { appt, nowMs }) {
+function detailPage(ctx, { appt, nowMs, noShows = 0 }) {
   const canCancel = appt.status === "confirmed" && appt.start_ms > nowMs;
+  const att = attendanceButtons(appt, nowMs, ctx.csrf);
   const body = html`<h1>Randevu</h1>
-<div class="card"><p><b>${appt.service_name}</b>${appt.staff_name ? html` · ${appt.staff_name}` : ""} ${statusBadge(appt, nowMs)}<br>${fmtDate(appt.start_ms)}, ${fmtTime(appt.start_ms)}–${fmtTime(appt.end_ms)}<br>
+<div class="card"><p><b>${appt.service_name}</b>${appt.staff_name ? html` · ${appt.staff_name}` : ""} ${statusBadge(appt, nowMs)}${confirmedBadge(appt)}<br>${fmtDate(appt.start_ms)}, ${fmtTime(appt.start_ms)}–${fmtTime(appt.end_ms)}<br>
 ${appt.customer_name || appt.known_name || "İsimsiz müşteri"} · <span class="muted">${phoneLabel(appt)}</span></p>
+${noShows > 0 ? html`<p class="muted">Bu müşteri ${noShows} randevuya gelmedi olarak işaretli.${noShows >= 2 ? " Yeni randevusunda bot ek onay ister." : ""}</p>` : ""}
+${att ? html`<p><b>Müşteri geldi mi?</b><br>${att}</p>` : ""}
 <div class="actions">${canCancel ? html`<a class="btn danger" href="/panel/randevular/${appt.id}/iptal">İptal et</a>` : ""}<a class="btn ghost" href="/panel/randevular">Randevulara dön</a></div></div>`;
   return layout({ ...ctx, active: "randevular" }, "Randevu", body);
 }

@@ -188,9 +188,9 @@ async function reminderTick() {
         // askıdaki / süresi biten işletmenin müşterilerine hatırlatma gitmez
         text: (pnid, to, body) =>
           yonetim.ownerNotifyAllowed(db, pnid, Date.now()) ? sendIfConnected(pnid, () => sendText(WHATSAPP_TOKEN, pnid, to, body)) : Promise.resolve(false),
-        template: (pnid, to, name, lang, params) =>
+        template: (pnid, to, name, lang, params, buttons) =>
           yonetim.ownerNotifyAllowed(db, pnid, Date.now())
-            ? sendIfConnected(pnid, () => sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params))
+            ? sendIfConnected(pnid, () => sendTemplate(WHATSAPP_TOKEN, pnid, to, name, lang, params, buttons))
             : Promise.resolve(false),
     };
     await reminders.runReminders(

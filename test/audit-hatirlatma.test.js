@@ -19,7 +19,7 @@ function setup() {
   const book = (startMs, createdMs, staffId = null) =>
     db_.bookAppointment(db, { businessId: id, serviceId: svc.id, phone: PHONE, name: "Ali", startMs, endMs: startMs + 30 * 60000, nowMs: createdMs, staffId });
   const sent = [];
-  const sender = { text: async (pnid, to, body) => (sent.push(body), true), template: async (pnid, to, name, lang, params) => (sent.push(params.join(" | ")), true) };
+  const sender = { text: async (pnid, to, body) => (sent.push(String(body)), true), template: async (pnid, to, name, lang, params) => (sent.push(params.join(" | ")), true) };
   const run = (nowMs) => reminders.runReminders(db, nowMs, sender, { template: "hatirlatma" });
   return { db, id, svc, book, sent, run };
 }
