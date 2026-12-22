@@ -282,14 +282,14 @@ test("Flow JSON: sürüm, data_api_version 4.0, ekranlar, yönlendirme, sektöre
   assert.deepEqual(j.routing_model, { RANDEVU: ["OZET"], OZET: [] });
   const [s1, s2] = j.screens;
   const kinds = s1.layout.children.map((c) => c.type);
-  assert.deepEqual(kinds, ["TextBody", "Dropdown", "Dropdown", "CalendarPicker", "Dropdown", "TextBody", "TextInput", "Footer"]);
-  assert.equal(s1.layout.children[2].label, "Saha");
-  assert.equal(s1.layout.children[3]["unavailable-dates"], "${data.kapali_tarihler}");
+  assert.deepEqual(kinds, ["TextBody", "ChipsSelector", "Dropdown", "Dropdown", "CalendarPicker", "ChipsSelector", "Dropdown", "TextBody", "TextInput", "Footer"]); // hizmet ve saat: kutucuk + açılır liste
+  assert.equal(s1.layout.children[3].label, "Saha");
+  assert.equal(s1.layout.children[4]["unavailable-dates"], "${data.kapali_tarihler}");
   assert.equal(s2.terminal, true);
   assert.equal(s2.refresh_on_back, true);
   assert.equal(s2.layout.children.at(-1).label, "Randevuyu onayla");
   for (const sc of j.screens) for (const [k, v] of Object.entries(sc.data)) assert.ok("__example__" in v, `${sc.id}.${k}`);
-  assert.equal(flows.buildFlowJson({}).screens[0].layout.children[2].label, "Personel");
+  assert.equal(flows.buildFlowJson({}).screens[0].layout.children[3].label, "Personel");
 });
 
 test("bot: Flow'u olan işletmede 'Randevu al' formu açar (taslakta mode draft), yoksa eski akış; nfm_reply cevapsız", async () => {
