@@ -139,9 +139,11 @@ const SECTORS = {
     services: [["Saç kesimi", 30], ["Saç + sakal", 45], ["Sakal", 15]],
   },
   guzellik: {
-    label: "Güzellik salonu",
+    label: "Güzellik merkezi",
     hours: weekHours(H("10:00", "19:00"), H("10:00", "19:00")),
-    services: [["Cilt bakımı", 60], ["Manikür", 45], ["Kaş ve kirpik", 30]],
+    // Lazer epilasyon bölge seçmeli kurulur (süre bölgelerden hesaplanır), "Lazer cihazı ×1" kaynağıyla (guzellik.applyPreset)
+    services: [["Lazer epilasyon", 30], ["Cilt bakımı", 60], ["Kaş ve kirpik", 30], ["Manikür", 45]],
+    guzellik: true,
   },
   dis: {
     label: "Diş kliniği",
@@ -202,6 +204,7 @@ function createBusiness(db, { name, sector = "diger", phoneNumberId, status = "d
   const ins = db.prepare("INSERT INTO services (business_id, name, duration_min, price_text, sort) VALUES (?, ?, ?, NULL, ?)");
   preset.services.forEach(([n, d], i) => ins.run(id, n, d, i + 1));
   if (preset.askCustomer) staffMod.saveSettings(db, id, { askCustomer: true, question: "" }, nowMs);
+  if (preset.guzellik) require("./guzellik").applyPreset(db, id, nowMs);
   return id;
 }
 

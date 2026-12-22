@@ -5,10 +5,12 @@ const { DAY_MS, localParts, localToMs, startOfLocalDay } = require("./time");
 const { getAppointmentsBetween } = require("./db");
 const staffMod = require("./staff");
 const occupancy = require("./occupancy");
+const guzellik = require("./guzellik");
 
 // Aralıklarda adım adım aday saatler. Randevunun tamamı (bekleme dahil) çalışma aralığına sığmalı;
 // hazırlık süresi kapanıştan sonraya taşabilir. Doluluk: bekleme hariç meşgul kısımlar + hazırlık, kapasiteyle.
-function slotsInRanges(p, ranges, service, stepMs, earliest, busy, { capacity = 1, buffer = 0 } = {}) {
+// resourceFit: güzellik merkezinde hizmetin gerektirdiği cihaz / odalar için ek kontrol (yoksa null)
+function slotsInRanges(p, ranges, service, stepMs, earliest, busy, { capacity = 1, buffer = 0, resourceFit = null } = {}) {
   const slots = [];
   const durMs = occupancy.parts(service).total * 60000;
   for (const [open, close] of ranges) {
@@ -16,7 +18,8 @@ function slotsInRanges(p, ranges, service, stepMs, earliest, busy, { capacity = 
     const closeMs = localToMs(p.year, p.month, p.day, close);
     for (let t = openMs; t + durMs <= closeMs; t += stepMs) {
       if (t < earliest) continue;
-      if (occupancy.fits(occupancy.plan(t, service, buffer).intervals, busy, capacity)) slots.push(t);
+      const iv = occupancy.plan(t, service, buffer).intervals;
+      if (occupancy.fits(iv, busy, capacity) && (!resourceFit || resourceFit(iv))) slots.push(t);
     }
   }
   return slots;
@@ -26,12 +29,12 @@ function slotsInRanges(p, ranges, service, stepMs, earliest, busy, { capacity = 
 const busyAround = (db, business, dayStartMs, staffId = null) => getAppointmentsBetween(db, business.id, dayStartMs - DAY_MS, dayStartMs + 2 * DAY_MS, staffId);
 
 // Bir personelin o gün bu hizmet için boş başlangıç saatleri (personel aynı anda bir müşteri)
-function freeSlotsForStaff(db, business, service, staff, dayStartMs, nowMs) {
+function freeSlotsForStaff(db, business, service, staff, dayStartMs, nowMs, resourceFit = guzellik.resourceChecker(db, business, service.id, dayStartMs)) {
   const p = localParts(dayStartMs + 12 * 60 * 60 * 1000);
   const ranges = staffMod.staffRangesForDay(staff, business, dayStartMs);
   if (!ranges.length) return [];
   const busy = busyAround(db, business, dayStartMs, staff.id);
-  return slotsInRanges(p, ranges, service, business.slot_step_min * 60000, nowMs + business.min_lead_min * 60000, busy, { capacity: 1, buffer: occupancy.bufferOf(business) });
+  return slotsInRanges(p, ranges, service, business.slot_step_min * 60000, nowMs + business.min_lead_min * 60000, busy, { capacity: 1, buffer: occupancy.bufferOf(business), resourceFit });
 }
 
 // Bir gün için boş başlangıç saatleri (UTC ms listesi).
@@ -41,7 +44,8 @@ function freeSlotsForDay(db, business, service, dayStartMs, nowMs, staffId = nul
   if (staffMod.hasActiveStaff(db, business.id)) {
     const capable = staffMod.capableStaff(db, business.id, service.id).filter((s) => staffId == null || s.id === staffId);
     const all = new Set();
-    for (const s of capable) for (const t of freeSlotsForStaff(db, business, service, s, dayStartMs, nowMs)) all.add(t);
+    const resourceFit = guzellik.resourceChecker(db, business, service.id, dayStartMs);
+    for (const s of capable) for (const t of freeSlotsForStaff(db, business, service, s, dayStartMs, nowMs, resourceFit)) all.add(t);
     return [...all].sort((a, b) => a - b);
   }
 
@@ -52,6 +56,7 @@ function freeSlotsForDay(db, business, service, dayStartMs, nowMs, staffId = nul
   return slotsInRanges(p, ranges, service, business.slot_step_min * 60000, nowMs + business.min_lead_min * 60000, busy, {
     capacity: occupancy.capacityOf(business),
     buffer: occupancy.bufferOf(business),
+    resourceFit: guzellik.resourceChecker(db, business, service.id, dayStartMs),
   });
 }
 

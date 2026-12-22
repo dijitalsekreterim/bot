@@ -219,6 +219,10 @@ async function reminderTick() {
     await require("./src/review").runReviewRequests(db, Date.now(), reminderSender, { log });
     // Tekrar gelme hatırlatması: yalnızca REBOOK_TEMPLATE girildiyse (şablon); yoksa liste panelde kalır
     await require("./src/bekleme").runRebook(db, Date.now(), reminderSender, { log });
+    // Güzellik merkezi: randevu sonrası bilgi (yalnızca pencere içinde) ve seansı gelen paket hatırlatması
+    const guzellik = require("./src/guzellik");
+    await guzellik.runAfterCare(db, Date.now(), reminderSender, { log });
+    await guzellik.runPackageDue(db, Date.now(), reminderSender, { log, buttonsReply: require("./src/interactive").buttonsReply });
   } catch (e) {
     log("Hatırlatma hatası:", e.stack || e.message);
   } finally {

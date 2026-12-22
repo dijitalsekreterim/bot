@@ -367,7 +367,7 @@ ${services.length
 const WAIT_CSS = html`<style>.waitbox{border:1px dashed #9FD3DF;border-radius:10px;padding:8px 10px;margin:8px 0}
 form:has(#has_wait:not(:checked)) .waitbox{display:none}</style>`;
 
-function serviceFormPage(ctx, { id, values = {}, error }) {
+function serviceFormPage(ctx, { id, values = {}, error, extra = "" }) {
   const action = id ? `/panel/hizmetler/${id}` : "/panel/hizmetler/yeni";
   const hasWait = values.has_wait != null ? !!values.has_wait : Number(values.wait_min) > 0;
   const body = html`${WAIT_CSS}<h1>${id ? "Hizmeti düzenle" : "Hizmet ekle"}</h1>
@@ -384,7 +384,7 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}
 <div><label for="active_after_min">Bitiriş (dk)</label><input id="active_after_min" type="number" name="active_after_min" value="${hasWait ? values.active_after_min ?? 0 : ""}" min="0" max="240"></div></div></div>
 <label for="rebook_weeks">Tekrar gelme hatırlatması</label><select id="rebook_weeks" name="rebook_weeks"><option value="">Yok</option>${[2, 3, 4, 5, 6, 8, 10, 12].map((w) => html`<option value="${w}"${raw(Number(values.rebook_weeks) === w ? " selected" : "")}>${w} hafta sonra</option>`)}</select>
 <p class="muted">Seçerseniz bu süre dolan ve yeni randevusu olmayan müşteriler "Bekleyenler" sayfasında listelenir.</p>
-<div class="actions"><button class="btn" type="submit">Kaydet</button><a class="btn ghost" href="/panel/hizmetler">Vazgeç</a></div></form>`;
+${extra || ""}<div class="actions"><button class="btn" type="submit">Kaydet</button><a class="btn ghost" href="/panel/hizmetler">Vazgeç</a></div></form>`;
   return layout({ ...ctx, active: "hizmetler" }, id ? "Hizmeti düzenle" : "Hizmet ekle", body);
 }
 
@@ -433,6 +433,7 @@ ${leads.map((v) => html`<option value="${v}"${sel(values.min_lead_min, v)}>${v} 
 <label for="booking_days">Kaç gün ilerisine randevu alınabilsin (1–60)</label><input id="booking_days" type="number" name="booking_days" value="${values.booking_days}" min="1" max="60" required>
 <label for="max_active_per_customer">Müşteri başına en fazla aktif randevu (1–10)</label><input id="max_active_per_customer" type="number" name="max_active_per_customer" value="${values.max_active_per_customer}" min="1" max="10" required>
 <button class="btn block" type="submit">Kaydet</button></form>
+<div class="card"><b>Güzellik merkezi özellikleri</b><div class="muted">Cihaz / oda, bölge seçmeli hizmet (lazer), seans paketleri ve bilgilendirme metinleri. Kuaför ve berberler için gerekmez.</div><div class="actions"><a class="btn ghost sm" href="/panel/guzellik">${Number(ctx.business.guzellik_on) === 1 ? "Açık · Düzenle" : "Kapalı · Aç"}</a></div></div>
 <div class="card"><b>Hesap</b><div class="muted">${email}</div><div class="actions"><a class="btn ghost sm" href="/panel/sifre">Şifremi değiştir</a></div></div>`;
   return layout({ ...ctx, active: "ayarlar" }, "Ayarlar", body);
 }

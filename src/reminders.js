@@ -93,8 +93,9 @@ function reminderText(r, nowMs) {
 // Düğmelerin kimlikleri randevu numarasını taşır: eski bir hatırlatmadaki düğme başka randevuyu etkilemez
 const reminderButtonIds = (id) => [`rm:ok:${id}`, `rm:er:${id}`, `rm:ip:${id}`];
 
-function reminderMessage(r, nowMs) {
-  const body = reminderText(r, nowMs).replace(/\n\nGelemeyecekseniz[^\n]*$/, "\n\nGelebilecek misiniz?");
+// beforeInfo: güzellik merkezinde hizmetin "Randevu öncesi bilgi" metni (yalnızca pencere içindeki serbest mesajda)
+function reminderMessage(r, nowMs, beforeInfo = null) {
+  const body = reminderText(r, nowMs).replace(/\n\nGelemeyecekseniz[^\n]*$/, `${beforeInfo ? `\n\n${beforeInfo}` : ""}\n\nGelebilecek misiniz?`);
   const [ok, er, ip] = reminderButtonIds(r.id);
   return buttonsReply(body, [
     { id: ok, title: "✅ Geliyorum", text: "Geliyorum" },
@@ -175,7 +176,7 @@ async function runReminders(db, nowMs, send, { template = process.env.REMINDER_T
       continue;
     }
     if (r.inWindow) {
-      result = (await send.text(r.phone_number_id, r.known_phone || r.customer_phone, reminderMessage(r, nowMs))) ? "sent" : "failed";
+      result = (await send.text(r.phone_number_id, r.known_phone || r.customer_phone, reminderMessage(r, nowMs, require("./guzellik").beforeInfoFor(db, r)))) ? "sent" : "failed";
     } else if (templateV2) {
       const ok = await send.template(r.phone_number_id, r.known_phone || r.customer_phone, templateV2, lang, templateParams(r, nowMs), reminderButtonIds(r.id));
       result = ok ? "template" : "failed";

@@ -29,12 +29,14 @@ function freshBusiness(db, id) {
 // business: çağıranın elindeki işletme (yalnızca kimliği kullanılır; kurallar işlem içinde veritabanından okunur).
 // owner: randevuyu işletme sahibi panelden giriyor. En erken randevu süresi ve randevu penceresi müşteriler içindir;
 // sahip için yalnızca geçmiş saat (1 dakika tolerans, "şimdi geldi" için) ve en fazla bir yıl sonrası sınırı uygulanır.
-function tryBook(db, { business, service, startMs, nowMs, phone, name = null, staffId = null, staffPrefer = null, owner = false }) {
+// regionPlan: bölge seçmeli hizmette guzellik.regionPlan çıktısı (süre = bölgeler toplamı, bölgeler randevuya yazılır).
+function tryBook(db, { business, service, startMs, nowMs, phone, name = null, staffId = null, staffPrefer = null, owner = false, regionPlan = null }) {
   const validate = () => {
     const b = freshBusiness(db, business.id);
     if (!b || !b.active || require("./yonetim").isBlocked(b, nowMs)) return { error: "kapali" };
-    const svc = db.prepare("SELECT * FROM services WHERE id = ? AND business_id = ? AND active = 1").get(service.id, b.id);
-    if (!svc) return { error: "uygun_degil" };
+    const base = db.prepare("SELECT * FROM services WHERE id = ? AND business_id = ? AND active = 1").get(service.id, b.id);
+    if (!base) return { error: "uygun_degil" };
+    const svc = regionPlan ? { ...base, duration_min: regionPlan.minutes, wait_min: 0, active_before_min: null, active_after_min: 0 } : base;
     if (owner) {
       if (startMs < nowMs - 60000) return { error: "gecmis" };
       if (startMs > nowMs + 365 * DAY_MS) return { error: "uygun_degil" };
@@ -65,6 +67,8 @@ function tryBook(db, { business, service, startMs, nowMs, phone, name = null, st
     endMs: startMs + occupancy.parts(service).total * 60000,
     nowMs,
     validate,
+    durationMin: regionPlan ? regionPlan.minutes : null,
+    regionsJson: regionPlan ? regionPlan.json : null,
   });
 }
 

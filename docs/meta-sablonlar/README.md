@@ -24,3 +24,10 @@ Not: Bu şablon her işletmenin kendi WhatsApp hesabında (WABA) onaylı olmalı
 - Kategori büyük olasılıkla **Marketing** (pazarlama) olur: Meta "zamanınız geldi" mesajını hizmet değil tanıtım sayabilir. Pazarlama mesajı için müşterinin onayı ve İYS kaydı gerekir; ret (DUR) seçeneği metinde olmalı. Hukuki görüş almadan açmayın.
 - Değişkenler: `{{1}}` işletme adı, `{{2}}` hizmet adı.
 - Onaylanırsa Coolify'da `REBOOK_TEMPLATE=tekrar_gelme`. Girilmezse hiçbir mesaj gitmez; liste panelde "Bekleyenler" sayfasında wa.me bağlantısıyla kalır.
+
+## seans_hatirlatma (güzellik merkezi: seansı gelen paket)
+
+- Müşterinin satın aldığı seans paketinin sıradaki seansını hatırlatır; daha önce alınmış bir hizmetin devamı olduğu için büyük olasılıkla **Utility** (hizmet) kategorisine girer. Meta yine de pazarlama sayabilir; onay ekranındaki kategoriyi kontrol edin.
+- Değişkenler: `{{1}}` işletme adı, `{{2}}` hizmet adı, `{{3}}` kalan seans sayısı.
+- Onaylanırsa Coolify'da `PACKAGE_TEMPLATE=seans_hatirlatma`. Girilmezse yalnızca son 24 saatte yazmış müşteriye serbest mesaj gider; diğerleri panelde "Paketler → Seansı yaklaşanlar" listesinde wa.me bağlantısıyla kalır. Her seans için en fazla bir kez gönderilir.
+

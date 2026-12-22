@@ -27,6 +27,7 @@ Gizli bilgiler koda yazılmaz:
 - `DEMO_BUSINESS_NAME` (isteğe bağlı): Örnek işletmenin adı
 - `REMINDER_TEMPLATE` (isteğe bağlı): Meta'da onaylanmış hatırlatma şablonunun adı (Türkçe, gövdede 3 değişken: {{1}} işletme, {{2}} gün ve saat, {{3}} hizmet). Girilmezse müşteri son 24 saatte yazmadıysa hatırlatma atlanır.
 - `REBOOK_TEMPLATE` (isteğe bağlı): Tekrar gelme hatırlatması şablonunun adı (pazarlama kategorisi; İYS ve onay gerekir). Girilmezse gönderilmez.
+- `PACKAGE_TEMPLATE` (isteğe bağlı): Güzellik merkezinde seansı gelen paket hatırlatması şablonunun adı (`docs/meta-sablonlar/seans_hatirlatma.json`). Girilmezse yalnızca 24 saat penceresindeki müşteriye serbest mesaj gider.
 - `REMINDER_TEMPLATE_V2` (isteğe bağlı): Geliyorum / Ertele / İptal hızlı yanıt düğmeli hatırlatma şablonunun adı (taslak: `docs/meta-sablonlar/randevu_hatirlatma_v2.json`). Girilirse pencere dışında `REMINDER_TEMPLATE` yerine bu kullanılır.
 
 ## Hatırlatmalar
@@ -118,6 +119,19 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 - **Takvimime ekle:** Sohbetten alınan randevunun onay mesajında "📅 Takvimime ekle" düğmesi: `/ics/<rastgele anahtar>.ics` (bağlantıda kişisel veri yok; 2 saat önce uyarı içerir).
 - **Randevu bağlantısı ve QR:** Panel → Randevu linki: `https://api.dijitalsekreterim.com.tr/r/<kısa ad>` → `wa.me/<işletmenin WhatsApp numarası>?text=Merhaba, randevu almak istiyorum`. Kısa ad Türkçe harflere uygun üretilir, benzersizdir ve değiştirilebilir. QR kod ve yazdırılabilir A5 afiş. Numara (yönetimde `wa_phone`) girilmemişse bağlantı "yakında" yazar.
 - Veritabanı (eklemeli): `waitlist`, `rebook_sent` tabloları, `services.rebook_weeks`, `appointments.ics_token`, `businesses.slug`. Kod: `src/bekleme.js`, `src/panel/bekleme-page.js`.
+
+## Güzellik merkezi (isteğe bağlı, varsayılan kapalı)
+
+Panel → Ayarlar → "Güzellik merkezi özellikleri" ile açılır; kayıtta "Güzellik merkezi" sektörü seçilirse açık başlar. Kapalıyken kuaför / berber ve diğer işletmeler bugünkü gibi çalışır.
+
+- **Cihaz / oda:** Panel → Cihaz / oda. Ad, tür (cihaz / oda), adet (1–10). Hizmet formunda hizmete bağlanır. Bir saat ancak uzman **ve** hizmetin gerektirdiği her cihaz / oda o sürenin tamamında boşsa önerilir; `booking.tryBook` kayıt işleminde yeniden kontrol eder (panelden girilen randevular dahil). Kaynak sayfasında önümüzdeki 7 günün randevuları.
+- **Bölge seçmeli hizmet:** Hizmet formunda "Bölge seçmeli"; bölgeler (ad, dk, fiyat) hizmetin "Bölgeleri düzenle" sayfasında, lazer için hazır 12 bölgelik liste. Müşteri sohbette birden fazla bölge seçer (liste en fazla 10 satır, "Diğer bölgeler"; adları yazarak da olur). Süre = bölgeler toplamı + hazırlık; fiyat toplamı özette gösterilir; bölgeler randevuya yazılır. WhatsApp formunda (Flows) bölge seçmeli hizmet gösterilmez, sohbette alınır.
+- **Seans paketi:** Panel → Paketler → Paket sat (müşteri, hizmet, seans sayısı, aralık, fiyat). Randevu "Geldi" işaretlenince bir seans düşer ("Gelmedi"ye çevrilirse geri alınır). Müşteri kartında "8 seanstan 3 kaldı". Sıradaki seans zamanı gelince (son seans + aralık) bir kez hatırlatma: pencere içindeyse serbest mesaj, dışındaysa `PACKAGE_TEMPLATE`; ikisi de yoksa gönderilmez, "Seansı yaklaşanlar" listesinde kalır. Bot "kaç seansım kaldı?" sorusunu yalnızca soran müşterinin paketleriyle cevaplar.
+- **Randevu öncesi / sonrası bilgi:** Hizmet başına. Öncesi hatırlatmayla (pencere içindeki serbest mesajda), sonrası bitişten 2 saat sonra yalnızca pencere içinde ve bir kez. Lazer için düzenlenebilir taslak metinler; panelde "Bu metinler bilgilendirme amaçlıdır, tıbbi tavsiye değildir."
+- **Cihaz atış kaydı:** Cihaz kullanan, başlamış randevunun ayrıntısında atış sayısı, bölge ve cihaz ayarı notu. Kaynak sayfasında aylık toplam ve bakım uyarısı (ör. her 100.000 atışta bir; yalnızca panelde). Müşteri kartında seans geçmişi. Sağlık alanı yoktur.
+- **Sadece kadın müşteri** ve **uzman cinsiyeti tercihi** (personel formunda kadın / erkek; iki cinsiyetten uzman varsa bot sorar).
+- **KVKK:** Bot sağlık sorusu sormaz. Müşteri sağlık bilgisi yazarsa kibar bir cevap verilir, mesaj soru listesine ya da nota kaydedilmez.
+- Veritabanı (eklemeli): `resources`, `service_resources`, `appointment_resources`, `service_regions`, `packages`, `package_uses`, `package_due_sent`, `device_sessions` tabloları; `businesses.guzellik_on / sadece_kadin / uzman_cinsiyet`, `staff.gender`, `services.region_select / setup_min / before_info / after_info`, `appointments.regions_json / after_info_sent_ms`. Kod: `src/guzellik.js`, `src/panel/guzellik-page.js`.
 
 ## Personel
 

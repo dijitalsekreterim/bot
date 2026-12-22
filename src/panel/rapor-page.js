@@ -34,7 +34,10 @@ function detailExtra(ctx, { db, appt, nowMs }) {
   if (appt.status !== "confirmed" || appt.start_ms > nowMs) return link;
   const pay = kasa.getPayment(db, ctx.business.id, appt.id);
   const svc = pdb.getServiceAny(db, ctx.business.id, appt.service_id);
-  const pre = pay ? pay.amount_kurus : kasa.parsePrice(svc && svc.price_text);
+  // Bölge seçmeli randevuda (güzellik merkezi) bölge fiyatlarının toplamı
+  const regionPrices = require("../guzellik").regionsOf(appt).map((r) => kasa.parsePrice(r.price));
+  const regionTotal = regionPrices.length && regionPrices.every((p) => p != null) ? regionPrices.reduce((s, p) => s + p, 0) : null;
+  const pre = pay ? pay.amount_kurus : regionTotal != null ? regionTotal : kasa.parsePrice(svc && svc.price_text);
   const amount = pre == null ? "" : String(pre / 100).replace(".", ",");
   const method = pay ? pay.method : "nakit";
   return html`${CSS}${link}<form class="card" method="post" action="/panel/randevular/${appt.id}/odeme">${csrfField(ctx.csrf)}
@@ -55,7 +58,7 @@ ${list.length
   return layout({ ...ctx, active: "musteriler" }, "Müşteriler", body);
 }
 
-function cardPage(ctx, { s, card, error, isKuafor, t }) {
+function cardPage(ctx, { s, card, error, isKuafor, t, extra = "" }) {
   const last = s.last;
   const again = last
     ? `/panel/randevular/yeni?${new URLSearchParams(Object.entries({ service_id: last.service_id, staff_id: last.staff_id || "", name: s.name === "İsimsiz müşteri" ? "" : s.name, phone: s.phone || "" }).filter(([, v]) => v !== "" && v != null).map(([k, v]) => [k, String(v)]))}`
@@ -72,7 +75,7 @@ ${isKuafor ? html`<label for="formula">Boya / formül notu</label><input id="for
 <label for="notes">Not</label><textarea id="notes" name="notes" maxlength="500" rows="3">${card.notes}</textarea>
 <p class="muted">Lütfen buraya sağlık bilgisi (hastalık, ilaç, hamilelik vb.) yazmayın.</p>
 <button class="btn block" type="submit">Kaydet</button></form>
-<h2>Randevu geçmişi</h2>
+${extra}<h2>Randevu geçmişi</h2>
 ${s.history.length ? html`<ul class="list">${s.history.map((a) => html`<li class="appt"><div class="i"><a href="/panel/randevular/${a.id}">${fmtDate(a.start_ms)} ${fmtTime(a.start_ms)}</a> · ${a.service_name}${a.staff_name ? html` · ${a.staff_name}` : ""}<div class="muted">${a.status === "cancelled" ? "İptal" : a.attendance === "gelmedi" ? "Gelmedi" : a.attendance === "geldi" ? "Geldi" : a.start_ms > t ? "Yaklaşan" : ""}</div></div></li>`)}</ul>` : html`<p class="muted">Randevu yok.</p>`}`;
   return layout({ ...ctx, active: "musteriler" }, s.name, body);
 }
@@ -128,7 +131,7 @@ function handle(r, ctx, { db, path, method, body, url, t }) {
       kasa.saveCard(db, bid, key, card, t);
       return r.redirect(`${cardHref(key)}&m=kart`);
     }
-    return r.send(200, cardPage(ctx, { s: kasa.customerSummary(db, bid, key, t), card: kasa.getCard(db, bid, key), isKuafor, t }));
+    return r.send(200, cardPage(ctx, { s: kasa.customerSummary(db, bid, key, t), card: kasa.getCard(db, bid, key), isKuafor, t, extra: require("./guzellik-page").cardExtra(ctx, db, key) }));
   }
   if ((mm = /^\/panel\/randevular\/(\d{1,12})\/odeme$/.exec(path)) && method === "POST") {
     const appt = pdb.getAppointment(db, bid, Number(mm[1]));
