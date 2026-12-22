@@ -9,6 +9,7 @@ const auth = require("./auth");
 const pdb = require("./db");
 const views = require("./views");
 const yv = require("./yonetim-views");
+const sil = require("../isletme-sil");
 const { localToMs, localParts } = require("../time");
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -330,7 +331,8 @@ function createYonetim(db, kit) {
     const notFound = () => r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/yonetim", label: "Yönetime dön" }));
     let mm;
     if (path === "/panel/yonetim" && method === "GET") {
-      return r.send(200, yv.adminHome(ctx, { businesses: yon.listBusinessesAdmin(db, t), kurucuLeft: yon.kurucuLeft(db), nowMs: t }));
+      const flash = url && url.searchParams.get("m") === "silindi" ? "İşletme ve tüm verileri silindi. Silmeden önce veritabanının yedeği alındı." : null;
+      return r.send(200, yv.adminHome(ctx, { businesses: yon.listBusinessesAdmin(db, t), kurucuLeft: yon.kurucuLeft(db), nowMs: t, flash }));
     }
     if (path === "/panel/yonetim/isletmeler/yeni") {
       if (method === "GET") {
@@ -366,13 +368,32 @@ function createYonetim(db, kit) {
         const km = url && url.searchParams.get("k");
         const kflash = km === "tamam" ? "Kurulum tamamlandı sayıldı." : km === "numara" ? "Bot numarası kaydedildi." : null;
         const kerr = km === "hatali" ? "Bot numarası geçersiz. Örnek: 0532 123 45 67" : null;
-        return r.send(200, yv.businessEditPage(ctx, { id: current.id, values: formValuesOf(current), kurucuLeft: yon.kurucuLeft(db), users, flash: flash || fflash || kflash, error: kerr, flow: flowInfo(current), kurulum: kurulumInfo(current) }));
+        const canDelete = current.id !== ctx.business.id && !users.some((u) => u.role === "admin");
+        return r.send(200, yv.businessEditPage(ctx, { id: current.id, values: formValuesOf(current), kurucuLeft: yon.kurucuLeft(db), users, flash: flash || fflash || kflash, error: kerr, flow: flowInfo(current), kurulum: kurulumInfo(current), canDelete }));
       }
       const v = validateBusinessForm(db, body, { current, nowMs: t });
       if (v.error) return r.send(400, yv.businessEditPage(ctx, { id: current.id, values: v.values, error: v.error, kurucuLeft: yon.kurucuLeft(db), users, flow: flowInfo(current), kurulum: kurulumInfo(current) }));
       yon.updateBusinessAdmin(db, current.id, v.business);
       log(`Yönetim: işletme #${current.id} güncellendi (durum ${v.business.status}, paket ${v.business.plan})`);
       return r.redirect(`/panel/yonetim/isletmeler/${current.id}?m=kaydedildi`);
+    }
+    // İşletmeyi sil: onay sayfasında adı birebir yazılır; önce yedek, sonra tek işlemde tüm veriler
+    if ((mm = /^\/panel\/yonetim\/isletmeler\/(\d{1,12})\/sil$/.exec(path))) {
+      const b = yon.getBusinessRow(db, Number(mm[1]));
+      if (!b) return notFound();
+      const page = (status, error = null) => r.send(status, yv.deletePage(ctx, { business: b, error }));
+      if (b.id === ctx.business.id) return page(400, "Kendi işletmenizi silemezsiniz.");
+      if (yon.listUsersOf(db, b.id).some((u) => u.role === "admin")) return page(400, "Yönetici hesabı olan bir işletme silinemez. Önce yöneticiyi başka bir işletmeye taşıyın.");
+      if (method === "GET") return page(200);
+      if (method !== "POST") return notFound();
+      if (String(body.onay_adi ?? "") !== b.name) return page(400, "İşletme adı eşleşmiyor. Silmek için adı büyük-küçük harf ve boşluklar dahil aynen yazın.");
+      const res = sil.deleteBusiness(db, b.id, { dbPath: kit.dbPath, nowMs: t });
+      if (!res.ok) {
+        log(`İşletme silinemedi: id=${b.id}`);
+        return page(500, "İşletme silinemedi, hiçbir veri değişmedi. Yedek alınamamış olabilir; sunucu kayıtlarına bakın.");
+      }
+      log(`İşletme silindi: id=${b.id}`);
+      return r.redirect("/panel/yonetim?m=silindi");
     }
     if ((mm = /^\/panel\/yonetim\/isletmeler\/(\d{1,12})\/form\/(waba|kur|yayinla)$/.exec(path)) && method === "POST") {
       return flowAction(r, ctx, { id: Number(mm[1]), action: mm[2], body, t });

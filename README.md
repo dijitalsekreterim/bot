@@ -108,6 +108,14 @@ Müşteri soru-cevap yerine WhatsApp içinde açılan tek bir formdan randevu al
 - **Anahtarlar:** İlk çalışmada veritabanı klasöründe (`/app/data`) `flows_private.pem` (600 izinli), `flows_public.pem` ve `flows_token.key` (600) üretilir. Repoya ve kayıtlara yazılmaz; kalıcı depolama silinirse yeniden üretilir ve form yeniden kurulmalıdır.
 - **Kurulum (yönetim paneli, yalnızca yönetici):** İşletme düzenleme sayfasında "WhatsApp formu" bölümü: WABA kimliğini kaydedin, "WhatsApp formunu kur" ile public key numaraya yüklenir (`/{PHONE_NUMBER_ID}/whatsapp_business_encryption`), form WABA altında oluşturulur ya da güncellenir ve uç nokta bağlanır; Meta'nın doğrulama hataları ekranda gösterilir. "Yayınla" geri alınamaz ve onay kutusu ister; yayınlanan form değiştirilemediği için sonraki kurulum yeni bir taslak oluşturur. Graph API çağrıları sunucudaki `WHATSAPP_TOKEN` ile yapılır.
 
+## İşletmeyi silme (yalnızca yönetici)
+
+Yönetim → işletme → "Tehlikeli bölge" → **İşletmeyi sil**. Onay sayfasında işletmenin adı büyük-küçük harf dahil aynen yazılır (POST + CSRF).
+
+- Silmeden önce veritabanının tutarlı bir kopyası alınır: `/app/data/backups/silme-oncesi-YYYYMMDD-HHMM-<id>.db` (İstanbul saati; `BACKUP_DIR` varsa oraya). Yedek alınamazsa hiçbir şey silinmez. Bu dosyalar gece yedeği temizliğine girmez; gerekince elle silin.
+- Tek işlemde işletmenin tüm satırları silinir: randevular, hatırlatma ve yorum kayıtları, form onayları, müşteriler, konuşma oturumları, personel ve hizmet eşleşmeleri, hizmetler, personel/bildirim ayarları, panel kullanıcıları, oturumları ve davet/şifre bağlantıları. Tablolar şemadan bulunur (`business_id`, `user_id`, `appointment_id`, `staff_id`, `service_id` sütunları), ileride eklenen tablolar da kapsanır (`src/isletme-sil.js`).
+- Yöneticinin kendi işletmesi ve yönetici hesabı olan işletmeler silinemez. Kayda yalnızca `İşletme silindi: id=<id>` yazılır.
+
 ## Kalıcı depolama (önemli)
 
 Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya **Persistent Storage** ekleyip hedef yolu `/app/data` yapın. Eklenmezse her yeni yayında randevular silinir.

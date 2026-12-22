@@ -134,8 +134,8 @@ function forgotPage() {
 }
 
 // ---- Yönetim
-function adminHome(ctx, { businesses, kurucuLeft, nowMs }) {
-  const body = html`${EXTRA_CSS}<h1>Yönetim</h1>
+function adminHome(ctx, { businesses, kurucuLeft, nowMs, flash = null }) {
+  const body = html`${EXTRA_CSS}<h1>Yönetim</h1>${flash ? html`<div class="flash ok">${flash}</div>` : ""}
 <div class="stats"><div class="stat"><b>${businesses.length}</b><span>İşletme</span></div>
 <div class="stat"><b>${kurucuLeft}</b><span>Kalan kurucu kontenjanı (${yon.KURUCU_LIMIT})</span></div></div>
 <div class="actions" style="margin:0 0 12px"><a class="btn accent" href="/panel/yonetim/isletmeler/yeni">+ İşletme ekle</a></div>
@@ -209,7 +209,7 @@ ${ok ? html`<div class="flash ok">İşlem tamamlandı.${note ? html` ${note}` : 
   return layout({ ...ctx, active: "yonetim" }, title, body);
 }
 
-function businessEditPage(ctx, { id, values, error, kurucuLeft, users, flash, flow, kurulum }) {
+function businessEditPage(ctx, { id, values, error, kurucuLeft, users, flash, flow, kurulum, canDelete = false }) {
   const body = html`<h1>${values.name || "İşletme"}</h1>${flash ? html`<div class="flash ok">${flash}</div>` : ""}${errBox(error)}
 <form class="card" method="post" action="/panel/yonetim/isletmeler/${id}">${csrfField(ctx.csrf)}
 ${businessFields(values, { kurucuLeft, isNew: false })}
@@ -224,8 +224,24 @@ ${businessFields(values, { kurucuLeft, isNew: false })}
 <form method="post" action="/panel/yonetim/isletmeler/${id}/davet">${csrfField(ctx.csrf)}<button class="btn sm" type="submit">Sahip davet bağlantısı oluştur</button></form>
 <p class="muted">Davet bağlantısı 72 saat, şifre sıfırlama bağlantısı 2 saat geçerlidir; ikisi de tek kullanımlıktır.</p></div>
 ${flowSection(ctx, id, flow)}
-${kurulum ? kurulumSection(ctx, id, kurulum) : ""}`;
+${kurulum ? kurulumSection(ctx, id, kurulum) : ""}
+${canDelete ? html`<h2>Tehlikeli bölge</h2><div class="card"><p class="muted">İşletmeyi ve tüm verilerini (randevular, müşteriler, personel, hizmetler, panel kullanıcıları, ayarlar) kalıcı olarak siler. Silmeden önce veritabanının yedeği alınır.</p><a class="btn danger sm" href="/panel/yonetim/isletmeler/${id}/sil">İşletmeyi sil</a></div>` : ""}`;
   return layout({ ...ctx, active: "yonetim" }, values.name || "İşletme", body);
+}
+
+// İşletmeyi sil: onay sayfası (adı birebir yazılır)
+function deletePage(ctx, { business, error }) {
+  const blocked = error && /Kendi işletmenizi|Yönetici hesabı/.test(error);
+  const body = html`<h1>İşletmeyi sil</h1>${errBox(error)}
+<div class="card"><p><b>${business.name}</b> ve ona ait tüm veriler kalıcı olarak silinecek: randevular, müşteriler, personel, hizmetler, panel kullanıcıları, bildirim ve form ayarları.</p>
+<p><b>Bu işlem geri alınamaz.</b> Silmeden önce veritabanının tamamının yedeği sunucuda <code>backups</code> klasörüne alınır.</p>
+${blocked
+  ? html`<div class="actions"><a class="btn ghost" href="/panel/yonetim/isletmeler/${business.id}">İşletmeye dön</a></div>`
+  : html`<form method="post" action="/panel/yonetim/isletmeler/${business.id}/sil">${csrfField(ctx.csrf)}
+<label for="onay_adi">Onaylamak için işletmenin adını aynen yazın: <b>${business.name}</b></label>
+<input id="onay_adi" type="text" name="onay_adi" maxlength="120" autocomplete="off" required>
+<div class="actions"><button class="btn danger" type="submit">İşletmeyi kalıcı olarak sil</button><a class="btn ghost" href="/panel/yonetim/isletmeler/${business.id}">Vazgeç</a></div></form>`}</div>`;
+  return layout({ ...ctx, active: "yonetim" }, "İşletmeyi sil", body);
 }
 
 // Kurulum sihirbazı: ilerleme, botun WhatsApp numarası (wa.me düğmesi için) ve "tamamlandı say"
@@ -249,6 +265,7 @@ function linkPage(ctx, { title, link, expiresMs, note, backHref }) {
 }
 
 module.exports = {
+  deletePage,
   banner,
   subscriptionPage,
   signupPage,
