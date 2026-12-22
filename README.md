@@ -27,6 +27,7 @@ Gizli bilgiler koda yazılmaz:
 - `DEMO_BUSINESS_NAME` (isteğe bağlı): Örnek işletmenin adı
 - `REMINDER_TEMPLATE` (isteğe bağlı): Meta'da onaylanmış hatırlatma şablonunun adı (Türkçe, gövdede 3 değişken: {{1}} işletme, {{2}} gün ve saat, {{3}} hizmet). Girilmezse müşteri son 24 saatte yazmadıysa hatırlatma atlanır.
 - `REBOOK_TEMPLATE` (isteğe bağlı): Tekrar gelme hatırlatması şablonunun adı (pazarlama kategorisi; İYS ve onay gerekir). Girilmezse gönderilmez.
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `TOKEN_ENC_KEY` (isteğe bağlı, dördü birlikte): Google Takvim bağlantısı. Biri eksikse özellik panelde hiç görünmez. Ayrıntı: "Google Takvim bağlantısı" bölümü.
 - `PACKAGE_TEMPLATE` (isteğe bağlı): Güzellik merkezinde seansı gelen paket hatırlatması şablonunun adı (`docs/meta-sablonlar/seans_hatirlatma.json`). Girilmezse yalnızca 24 saat penceresindeki müşteriye serbest mesaj gider.
 - `REMINDER_TEMPLATE_V2` (isteğe bağlı): Geliyorum / Ertele / İptal hızlı yanıt düğmeli hatırlatma şablonunun adı (taslak: `docs/meta-sablonlar/randevu_hatirlatma_v2.json`). Girilirse pencere dışında `REMINDER_TEMPLATE` yerine bu kullanılır.
 
@@ -132,6 +133,18 @@ Panel → Ayarlar → "Güzellik merkezi özellikleri" ile açılır; kayıtta "
 - **Sadece kadın müşteri** ve **uzman cinsiyeti tercihi** (personel formunda kadın / erkek; iki cinsiyetten uzman varsa bot sorar).
 - **KVKK:** Bot sağlık sorusu sormaz. Müşteri sağlık bilgisi yazarsa kibar bir cevap verilir, mesaj soru listesine ya da nota kaydedilmez.
 - Veritabanı (eklemeli): `resources`, `service_resources`, `appointment_resources`, `service_regions`, `packages`, `package_uses`, `package_due_sent`, `device_sessions` tabloları; `businesses.guzellik_on / sadece_kadin / uzman_cinsiyet`, `staff.gender`, `services.region_select / setup_min / before_info / after_info`, `appointments.regions_json / after_info_sent_ms`. Kod: `src/guzellik.js`, `src/panel/guzellik-page.js`.
+
+## Google Takvim bağlantısı (isteğe bağlı, ortam değişkenleri girilene kadar kapalı)
+
+İşletme sahibi Panel → Ayarlar → "Google Takvim bağlantısı" (ya da Randevular sayfasındaki şeritten) kendi Google hesabını bağlar. Randevular Google Takvim'e eklenir / iptalde silinir; Google Takvim'deki dolu saatlerde bot randevu vermez. Müşteri bunu görmez. Asıl takvim yine paneldeki takvimdir.
+
+- **Google Cloud'da OAuth istemcisi oluşturma (kurucu yapar):** Google Cloud Console → yeni proje → "APIs & Services" → Library'den **Google Calendar API**'yi etkinleştirin → "OAuth consent screen": kullanıcı türü External, uygulama adı Dijital Sekreterim, kapsamlar `.../auth/calendar.events` ve `.../auth/calendar.freebusy` → "Credentials" → "Create credentials" → "OAuth client ID" → tür "Web application" → **Authorized redirect URI**: `https://api.dijitalsekreterim.com.tr/panel/google/geri-donus`.
+- **Test modu:** Onay ekranı "Testing" durumundayken en fazla 100 test kullanıcısı (Google hesabı e-postası "Test users"a eklenir) bağlanabilir ve yenileme belirteçleri 7 günde bir düşebilir. Herkese açmak için Google'ın hassas Calendar kapsamları doğrulaması (gizlilik politikası bağlantısı, alan adı doğrulaması, tanıtım videosu) gerekir.
+- **Ortam değişkenleri:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (yukarıdaki adresin aynısı), `TOKEN_ENC_KEY` (32 baytlık anahtar; üretmek için `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`). Anahtar değişirse kayıtlı bağlantılar çözülemez, işletmelerin yeniden bağlanması gerekir.
+- **Güvenlik / KVKK:** Yetki kodu akışı + PKCE ve tek kullanımlık state (10 dk). Belirteçler AES-256-GCM ile şifreli saklanır; belirteç, etkinlik içeriği ve müşteri bilgisi kayda yazılmaz. Etkinlik başlığı "Saç kesimi – A*** (Dijital Sekreterim)" (ayarla tam ad); açıklamada hizmet ve personel; telefon yok. "Bağlantıyı kaldır" ve işletme silme belirteci Google'da iptal eder.
+- **Gönderim:** Randevu oluşturma / iptali eşitleme kuyruğuna yazılır, her dakika gönderilir; hata olursa 1, 2, 4, 8 dk sonra yeniden denenir, 5 denemeden sonra durur ve panelde "Senkronizasyon bekliyor" görünür ("Şimdi yeniden dene"). Google'ın arızası randevu almayı hiçbir zaman engellemez.
+- **Dolu saatler:** freeBusy, işletme başına 2 dakikalık önbellekle (her gelen WhatsApp mesajından önce ve her dakika) okunur; boş saat hesabından ve bot / WhatsApp formu kaydından düşülür (kayıt işlemi önbellekteki son veriyle yeniden kontrol eder). Bizim Google'a eklediğimiz randevular çift sayılmaz. Google'a ulaşılamazsa yalnızca kendi verimiz kullanılır. Sahibin panelden girdiği randevu Google'daki dolu saati yok sayabilir.
+- Veritabanı (eklemeli): `google_links`, `google_oauth_state`, `google_queue` tabloları, `appointments.google_event_id`, `businesses.google_bar_hidden`. Kod: `src/google-takvim.js`, `src/panel/google-page.js`.
 
 ## Personel
 

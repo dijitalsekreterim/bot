@@ -69,6 +69,7 @@ function tryBook(db, { business, service, startMs, nowMs, phone, name = null, st
     validate,
     durationMin: regionPlan ? regionPlan.minutes : null,
     regionsJson: regionPlan ? regionPlan.json : null,
+    checkGoogle: !owner,
   });
 }
 

@@ -411,7 +411,7 @@ ${DAY_ORDER.map((d) => {
 const STEPS = [10, 15, 20, 30, 60];
 const LEAD_OPTIONS = [15, 30, 60, 120];
 const BUFFER_LABELS = [[0, "Yok"], [5, "5 dk"], [10, "10 dk"], [15, "15 dk"]];
-function settingsPage(ctx, { values, error, email, services = [], hasStaff = false }) {
+function settingsPage(ctx, { values, error, email, services = [], hasStaff = false, extra = "" }) {
   const sel = (a, b) => raw(String(a) === String(b) ? " selected" : "");
   // Listede olmayan eski değer (ör. 45) kaybolmasın: "(mevcut)" olarak eklenir
   const leads = LEAD_OPTIONS.includes(Number(values.min_lead_min)) || values.min_lead_min === "" ? LEAD_OPTIONS : [...LEAD_OPTIONS, Number(values.min_lead_min)].sort((a, b) => a - b);
@@ -433,7 +433,7 @@ ${leads.map((v) => html`<option value="${v}"${sel(values.min_lead_min, v)}>${v} 
 <label for="booking_days">Kaç gün ilerisine randevu alınabilsin (1–60)</label><input id="booking_days" type="number" name="booking_days" value="${values.booking_days}" min="1" max="60" required>
 <label for="max_active_per_customer">Müşteri başına en fazla aktif randevu (1–10)</label><input id="max_active_per_customer" type="number" name="max_active_per_customer" value="${values.max_active_per_customer}" min="1" max="10" required>
 <button class="btn block" type="submit">Kaydet</button></form>
-<div class="card"><b>Güzellik merkezi özellikleri</b><div class="muted">Cihaz / oda, bölge seçmeli hizmet (lazer), seans paketleri ve bilgilendirme metinleri. Kuaför ve berberler için gerekmez.</div><div class="actions"><a class="btn ghost sm" href="/panel/guzellik">${Number(ctx.business.guzellik_on) === 1 ? "Açık · Düzenle" : "Kapalı · Aç"}</a></div></div>
+${extra}<div class="card"><b>Güzellik merkezi özellikleri</b><div class="muted">Cihaz / oda, bölge seçmeli hizmet (lazer), seans paketleri ve bilgilendirme metinleri. Kuaför ve berberler için gerekmez.</div><div class="actions"><a class="btn ghost sm" href="/panel/guzellik">${Number(ctx.business.guzellik_on) === 1 ? "Açık · Düzenle" : "Kapalı · Aç"}</a></div></div>
 <div class="card"><b>Hesap</b><div class="muted">${email}</div><div class="actions"><a class="btn ghost sm" href="/panel/sifre">Şifremi değiştir</a></div></div>`;
   return layout({ ...ctx, active: "ayarlar" }, "Ayarlar", body);
 }

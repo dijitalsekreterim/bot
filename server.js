@@ -18,6 +18,8 @@ const yonetim = require("./src/yonetim");
 const { createPanel, isPanelPath, requestUrl } = require("./src/panel/router");
 const path = require("path");
 const flows = require("./src/flows");
+const googleTakvim = require("./src/google-takvim");
+googleTakvim.configure({ log }); // belirteç ve içerik kayda yazılmaz; yalnızca işletme numarası ve durum
 const flowtoken = require("./src/flowtoken");
 
 const PORT = process.env.PORT || 3000;
@@ -97,6 +99,7 @@ async function processWebhook(payload) {
     }
     db_.upsertCustomer(db, business.id, { key: m.from, phone: m.phone, name: m.name }, now);
     reminders.touchInbound(db, business.id, m.from, now);
+    await googleTakvim.refreshBusy(db, business, now); // Google Takvim bağlıysa dolu saatler (2 dk önbellek, hata olursa yok sayılır)
     log(`[${business.name}] Gelen:`, inboundLogLine(m), m.debugShape); // mesaj metni kayda yazılmaz (KVKK)
     // Deneme süresi biten / askıdaki işletmede kibar bir "işletmeyi arayın" cevabı gider
     const replies = yonetim.inboundReplies(db, business, m, now);
@@ -219,6 +222,11 @@ async function reminderTick() {
     await require("./src/review").runReviewRequests(db, Date.now(), reminderSender, { log });
     // Tekrar gelme hatırlatması: yalnızca REBOOK_TEMPLATE girildiyse (şablon); yoksa liste panelde kalır
     await require("./src/bekleme").runRebook(db, Date.now(), reminderSender, { log });
+    // Google Takvim: eşitleme kuyruğu ve bağlı işletmelerin dolu saatleri (2 dk önbellek)
+    await googleTakvim.processQueue(db, Date.now());
+    for (const b of db.prepare("SELECT b.* FROM businesses b JOIN google_links g ON g.business_id = b.id WHERE b.active = 1 AND g.enc_refresh IS NOT NULL").all()) {
+      await googleTakvim.refreshBusy(db, b, Date.now());
+    }
     // Güzellik merkezi: randevu sonrası bilgi (yalnızca pencere içinde) ve seansı gelen paket hatırlatması
     const guzellik = require("./src/guzellik");
     await guzellik.runAfterCare(db, Date.now(), reminderSender, { log });

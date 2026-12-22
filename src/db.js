@@ -82,6 +82,7 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data",
   require("./kasa").migrate(db); // müşteri kartı, kasa ödemeleri, personel prim yüzdesi (eklemeli)
   require("./bekleme").migrate(db); // bekleme listesi, tekrar gelme, .ics anahtarı, randevu bağlantısı kısa adı (eklemeli)
   require("./guzellik").migrate(db); // güzellik merkezi: cihaz / oda, bölge, paket, bilgilendirme, atış kaydı (eklemeli)
+  require("./google-takvim").migrate(db); // Google Takvim bağlantısı, eşitleme kuyruğu, google_event_id (eklemeli)
   return db;
 }
 
@@ -173,7 +174,8 @@ function bookAppointment(db, args) {
 // Dönüş: { id, staffId } ya da { error: "dolu" | validate'in hatası }
 // durationMin: bölge seçmeli hizmette seçilen bölgelerin toplam süresi (beklemesiz); regionsJson: seçilen bölgeler.
 // Güzellik merkezinde hizmetin gerektirdiği cihaz / odaların doluluğu da aynı işlemde kontrol edilir.
-function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, nowMs, staffId = null, staffCandidates = null, validate = null, durationMin = null, regionsJson = null }) {
+// checkGoogle: Google Takvim'deki dış dolu saatler de kontrol edilir (bot ve WhatsApp formu; panelden sahip girişi hariç).
+function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, nowMs, staffId = null, staffCandidates = null, validate = null, durationMin = null, regionsJson = null, checkGoogle = false }) {
   db.exec("BEGIN IMMEDIATE");
   try {
     if (validate) {
@@ -208,6 +210,10 @@ function bookChecked(db, { businessId, serviceId, phone, name, startMs, endMs, n
       chosen = "none";
     }
     if (chosen != null && !require("./guzellik").resourcesFit(db, biz, serviceId, pl.intervals, from, to)) chosen = null;
+    if (chosen != null && checkGoogle) {
+      const fit = require("./google-takvim").busyChecker(db, biz);
+      if (fit && !fit(pl.intervals)) chosen = null;
+    }
     if (chosen == null) {
       db.exec("ROLLBACK");
       return { error: "dolu" };
