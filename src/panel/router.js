@@ -30,6 +30,8 @@ const sorularPage = require("./sorular-page");
 const raporPage = require("./rapor-page");
 const guzellikPage = require("./guzellik-page");
 const googlePage = require("./google-page");
+const pwa = require("./pwa");
+const personelGiris = require("./personel-giris");
 const beklemePage = require("./bekleme-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
@@ -181,6 +183,7 @@ function createPanel(db, opts = {}) {
   notify.migrate(db);
   bizinfo.migrate(db);
   yon.migrate(db); // roller, işletme durumu/paketi, davet ve şifre bağlantıları
+  personelGiris.migrate(db); // personel hesapları (kendi takvimi) ve "Ana ekrana ekle" ipucu
   flows.migrate(db); // WhatsApp formu (Flow) alanları
   kurulum.migrate(db); // kurulum sihirbazı alanları
   const hizliPage = createHizliPage({ db, log, normalizePhone });
@@ -259,6 +262,9 @@ function createPanel(db, opts = {}) {
       return setup(req, r, { url, method, body, t });
     }
     if (path === "/panel/giris") return login(req, r, { url, method, body, cookies, t });
+    // Ana ekrana ekle: manifest, hizmet çalışanı, çevrimdışı sayfa, simgeler (oturum gerektirmez, kişisel veri yok)
+    const pw = method === "GET" ? pwa.serve(path) : null;
+    if (pw) return r.send(200, pw.body, { "Content-Type": pw.type, ...pw.headers });
     if (path.startsWith("/panel/static/") && method === "GET") {
       const file = STATIC[path];
       if (!file) return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı."));
@@ -282,7 +288,22 @@ function createPanel(db, opts = {}) {
     const role = yon.getRole(db, session.user_id);
     const access = yon.businessAccess(business, t);
     ctx.banner = yv.banner(access);
-    ctx.extraTabs = [
+    ctx.userId = session.user_id;
+    // Personel girişi: yalnızca kendi takvimi, kendi randevusunu ekleme ve Geldi / Gelmedi
+    if (role === "personel") {
+      const self = personelGiris.staffOf(db, session.user_id, bid);
+      if (!self) return r.send(403, views.messagePage("Erişim kapalı", "Personel kaydınız pasif ya da kaldırılmış. Lütfen işletme sahibiyle görüşün."));
+      if (!access.ok && path !== "/panel/cikis") return r.send(403, views.messagePage("Panel kapalı", "İşletmenin paneli şu an kapalı. Lütfen işletme sahibiyle görüşün."));
+      if (!personelGiris.allowed(path, method)) return r.send(403, views.messagePage("Yetki yok", "Bu sayfa yalnızca işletme sahibine açık.", { href: "/panel/randevular", label: "Takvimime dön" }));
+      const ap = /^\/panel\/randevular\/(\d{1,12})(\/|$)/.exec(path);
+      if (ap) {
+        const own = pdb.getAppointment(db, bid, Number(ap[1]));
+        if (!own || own.staff_id !== self.id) return r.send(404, views.messagePage("Bulunamadı", "Bu randevu bulunamadı.", { href: "/panel/randevular", label: "Takvimime dön" }));
+      }
+      ctx.staffSelf = self;
+      ctx.tabs = [["randevular", "/panel/randevular", "Takvimim"], ["yeni", "/panel/randevular/yeni", "+ Randevu ekle"]];
+    }
+    ctx.extraTabs = role === "personel" ? [] : [
       ...(Number(business.guzellik_on) === 1 ? [["kaynaklar", "/panel/kaynaklar", "Cihaz / oda"], ["paketler", "/panel/paketler", "Paketler"]] : []),
       ["abonelik", "/panel/abonelik", "Abonelik"],
       ...(role === "admin" ? [["yonetim", "/panel/yonetim", "Yönetim"]] : []),
@@ -329,7 +350,7 @@ function createPanel(db, opts = {}) {
     if (path === "/panel/kurulum" || path.startsWith("/panel/kurulum/")) {
       return kurulumPage.handle(r, ctx, { db, path, method, body, url, t, log });
     }
-    if (cookies[KURULUM_HIDE_COOKIE] !== "1" && kurulum.needsWizard(db, business)) {
+    if (!ctx.staffSelf && cookies[KURULUM_HIDE_COOKIE] !== "1" && kurulum.needsWizard(db, business)) {
       ctx.banner = [ctx.banner, kurulumPage.banner(ctx, kurulum.status(db, business), SAFE_RETURN.test(path) ? path : "/panel/randevular")];
     }
 
@@ -342,7 +363,7 @@ function createPanel(db, opts = {}) {
       const to = SAFE_RETURN.test(back) && !back.startsWith("/panel/kurulum") && back !== "/panel/rehber" ? back : "/panel/randevular";
       return r.redirect(body.islem === "sifirla" ? `${to}?rehber=1` : to);
     }
-    if (method === "GET") {
+    if (method === "GET" && !ctx.staffSelf) {
       // Kendiliğinden açılan tur, kurulum kartı ve kutlamalar yalnızca kendi kaydolan (sihirbazlı) işletmelerde;
       // eski işletmeler bugünkü gibi kalır, yalnızca "Takvi'ye sor" ve boş sayfa ipuçlarını görür.
       const isNew = business.kurulum_gerekli === 1;
@@ -359,6 +380,10 @@ function createPanel(db, opts = {}) {
 
     if (path === "/panel" || path === "/") return r.redirect("/panel/randevular");
 
+    if (path === "/panel/ana-ekran-gizle" && method === "POST") {
+      personelGiris.hideHint(db, session.user_id);
+      return r.redirect("/panel/randevular");
+    }
     if (path === "/panel/cikis" && method === "POST") {
       pdb.deleteSession(db, session.id_hash);
       r.setCookies.push(clearCookie(SESSION_COOKIE));
@@ -373,7 +398,7 @@ function createPanel(db, opts = {}) {
     if ((mm = /^\/panel\/randevular\/(\d{1,12})$/.exec(path)) && method === "GET") {
       const appt = pdb.getAppointment(db, bid, Number(mm[1]));
       if (!appt) return r.send(404, views.messagePage("Bulunamadı", "Bu randevu bulunamadı.", { href: "/panel/randevular", label: "Randevulara dön" }));
-      return r.send(200, views.detailPage(ctx, { appt, nowMs: t, noShows: katilim.noShowCount(db, bid, appt.customer_phone), extra: [raporPage.detailExtra(ctx, { db, appt, nowMs: t }), guzellikPage.detailExtra(ctx, { db, appt, nowMs: t })] }));
+      return r.send(200, views.detailPage(ctx, { appt, nowMs: t, noShows: katilim.noShowCount(db, bid, appt.customer_phone), extra: [ctx.staffSelf ? "" : raporPage.detailExtra(ctx, { db, appt, nowMs: t }), guzellikPage.detailExtra(ctx, { db, appt, nowMs: t })] }));
     }
     // Geldi / Gelmedi (tek dokunuş): yalnızca başlamış, onaylı ve bu işletmeye ait randevu
     if ((mm = /^\/panel\/randevular\/(\d{1,12})\/(geldi|gelmedi)$/.exec(path)) && method === "POST") {
@@ -426,7 +451,7 @@ function createPanel(db, opts = {}) {
     if (path === "/panel/bildirimler" || path === "/panel/bildirimler/test") return notifyPage.handle(r, ctx, { db, path, method, body, url, t });
 
     if (path === "/panel/personel" || path.startsWith("/panel/personel/")) {
-      return staffPage.handle(r, ctx, { db, path, method, body, t, helpers: { parseHoursForm, hoursToForm, views } });
+      return staffPage.handle(r, ctx, { db, path, method, body, t, helpers: { parseHoursForm, hoursToForm, views, base } });
     }
 
     if (path === "/panel/hizmetler" && method === "GET") {
@@ -512,7 +537,7 @@ function createPanel(db, opts = {}) {
       if (pw !== String(body.password2 || "")) return fail("Yeni şifreler birbirini tutmuyor.");
       pdb.setPassword(db, user.id, await auth.hashPassword(pw));
       pdb.deleteOtherSessions(db, user.id, session.id_hash);
-      return r.redirect("/panel/ayarlar?m=sifre");
+      return r.redirect(ctx.staffSelf ? "/panel/randevular?m=sifre" : "/panel/ayarlar?m=sifre");
     }
 
     return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/randevular", label: "Panele dön" }));
@@ -622,18 +647,30 @@ function createPanel(db, opts = {}) {
     return r.redirect("/panel/randevular?m=kurulum");
   }
 
+  // Hizmet çalışanı kaydı yalnızca randevular sayfasında (kurulum sihirbazı JavaScript'siz kalır)
+  const PWA_SCRIPT = views.raw('<script src="/panel/static/pwa.js" defer></script>');
+  // "Ana ekrana ekle" ipucu kartı (kullanıcı kapatana kadar; uygulama gibi açılmışsa da görünebilir)
+  function installHint(ctx) {
+    if (!ctx.userId || personelGiris.hintHidden(db, ctx.userId)) return "";
+    return views.html`<details class="card"><summary>📲 Paneli telefonunuzun ana ekranına ekleyin</summary>
+<p><b>iPhone:</b> Safari'de alttaki Paylaş düğmesine, sonra "Ana Ekrana Ekle"ye dokunun.</p>
+<p><b>Android:</b> Chrome'da sağ üstteki ⋮ menüsünden "Ana ekrana ekle" ya da "Uygulamayı yükle"yi seçin.</p>
+<p class="muted">Panel uygulama gibi tam ekran açılır; bağlantı yokken bilgilendirme sayfası gösterilir.</p>
+<form method="post" action="/panel/ana-ekran-gizle">${views.csrfField(ctx.csrf)}<button class="btn ghost sm" type="submit">Kapat, tekrar gösterme</button></form></details>`;
+  }
+
   function listPage(r, ctx, url, t, cookies) {
     const bid = ctx.business.id;
     // "Kurulum %X" kartı panel ana sayfasında; sihirbaz açıkken onun şeridi yeterli
     if (!kurulum.needsWizard(db, ctx.business)) ctx = { ...ctx, showSetupCard: true };
-    ctx = { ...ctx, banner: [ctx.banner || "", googlePage.bar(ctx, db)] }; // Google Takvim daveti / "bağlı ✓"
+    ctx = { ...ctx, banner: [ctx.banner || "", ctx.staffSelf ? "" : googlePage.bar(ctx, db), installHint(ctx), PWA_SCRIPT] }; // Google Takvim daveti, "Ana ekrana ekle" ipucu ve kaydı
     const today = startOfLocalDay(t);
     const weekStart = today - ((localParts(t).weekday + 6) % 7) * DAY_MS; // Pazartesi
     const weekEnd = weekStart + 7 * DAY_MS;
     // Personel filtresi: yalnızca bu işletmenin personeli kabul edilir
-    const staff = staffMod.listStaff(db, bid);
+    const staff = ctx.staffSelf ? [] : staffMod.listStaff(db, bid); // personel filtre seçeneklerini görmez
     const pid = intIn(url.searchParams.get("p"), 1, 1e12);
-    const staffId = pid && staff.some((s) => s.id === pid) ? pid : null;
+    const staffId = ctx.staffSelf ? ctx.staffSelf.id : pid && staff.some((s) => s.id === pid) ? pid : null;
     const counts = {
       today: pdb.countConfirmed(db, bid, today, today + DAY_MS, staffId),
       week: pdb.countConfirmed(db, bid, weekStart, weekEnd, staffId),
@@ -646,6 +683,7 @@ function createPanel(db, opts = {}) {
       let anchor = d ? localToMs(d.y, d.mo, d.d, "12:00") : t;
       if (Math.abs(anchor - t) > 2 * 365 * DAY_MS) anchor = t;
       const cal = calendar.build(db, ctx.business, { view: pick.view, anchorMs: anchor, staffId, nowMs: t });
+      if (ctx.staffSelf) cal.staffList = [];
       return r.send(200, calendar.calendarPage(ctx, cal, { counts }));
     }
     const g = url.searchParams.get("g");
@@ -680,7 +718,12 @@ function createPanel(db, opts = {}) {
   function newAppointment(r, ctx, method, body, t, url) {
     const business = ctx.business;
     const services = pdb.listServices(db, business.id);
-    const staff = staffMod.listStaff(db, business.id, { activeOnly: true });
+    // Personel girişi: yalnızca kendine randevu ekler
+    const staff = ctx.staffSelf ? [ctx.staffSelf] : staffMod.listStaff(db, business.id, { activeOnly: true });
+    if (ctx.staffSelf) {
+      if (method === "GET") url.searchParams.set("staff_id", String(ctx.staffSelf.id));
+      else body.staff_id = String(ctx.staffSelf.id);
+    }
     const minDate = isoDate(t);
     if (method === "GET") {
       // Takvimde boş hücreden gelince gün, saat ve (filtre varsa) personel dolu gelir

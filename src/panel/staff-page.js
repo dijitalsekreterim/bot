@@ -17,7 +17,9 @@ const FLASH = {
   personel_pasif_randevulu:
     "Personel pasif yapıldı, ancak gelecekte randevuları var. Bu randevular iptal edilmedi ve takvimde görünmeye devam ediyor; gerekirse müşterileri arayıp randevuları iptal edin ya da yeniden planlayın.",
   personel_ayar: "Personel ayarları kaydedildi.",
+  personel_giris_kaldirildi: "Personelin panel girişi kaldırıldı, açık oturumları kapatıldı.",
 };
+const personelGiris = require("./personel-giris");
 
 const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max + 1);
 const pad = (n) => String(n).padStart(2, "0");
@@ -133,7 +135,11 @@ ${list.length
         ...(s.offWeekdays.length ? [`Haftalık izin: ${DAY_ORDER.filter((d) => s.offWeekdays.includes(d)).map((d) => GUNLER[d]).join(", ")}`] : []),
         ...(s.offDates.length ? [`${s.offDates.length} izin tarihi`] : []),
       ].join(" · ");
-      return html`<li class="card svc"><div><b>${s.name}</b>${s.description ? html` <span class="muted">(${s.description})</span>` : ""} ${s.active ? "" : html`<span class="badge pas">Pasif</span>`}<div class="muted">${svc}</div><div class="muted">${offs}</div></div>
+      const acc = personelGiris.accountOf(db, ctx.business.id, s.id);
+      const login = acc
+        ? html`<div class="muted">Panel girişi: ${acc.email} <form method="post" action="/panel/personel/${s.id}/giris-kaldir" style="display:inline">${csrfField(ctx.csrf)}<button class="linkbtn" type="submit">Girişi kaldır</button></form></div>`
+        : s.active ? html`<div><form method="post" action="/panel/personel/${s.id}/davet" style="display:inline">${csrfField(ctx.csrf)}<button class="linkbtn" type="submit">Panel girişi daveti oluştur</button></form></div>` : "";
+      return html`<li class="card svc"><div><b>${s.name}</b>${s.description ? html` <span class="muted">(${s.description})</span>` : ""} ${s.active ? "" : html`<span class="badge pas">Pasif</span>`}<div class="muted">${svc}</div><div class="muted">${offs}</div>${login}</div>
 <div class="row" style="flex:0 0 auto"><a class="btn ghost sm" href="/panel/personel/${s.id}">Düzenle</a>
 <form method="post" action="/panel/personel/${s.id}/durum">${csrfField(ctx.csrf)}<input type="hidden" name="active" value="${s.active ? "0" : "1"}"><button class="btn sm${raw(s.active ? " ghost" : "")}" type="submit">${s.active ? "Pasif yap" : "Aktif yap"}</button></form></div></li>`;
     })}</ul>`
@@ -242,6 +248,27 @@ function handle(r, ctx, { db, path, method, body, t, helpers }) {
     staffMod.updateStaff(db, b.id, s.id, v.staff);
     if (require("../guzellik").enabled(b)) require("../guzellik").setStaffGender(db, b.id, s.id, v.values.gender);
     return r.redirect("/panel/personel?m=personel_guncellendi");
+  }
+
+  // Personel girişi daveti: tek kullanımlık bağlantı (72 saat); personel yalnızca kendi takvimini görür
+  if ((mm = /^\/panel\/personel\/(\d{1,12})\/davet$/.exec(path)) && method === "POST") {
+    const s = staffMod.getStaff(db, b.id, Number(mm[1]));
+    if (!s || !s.active) return notFound(r, views);
+    const { token, expiresMs } = personelGiris.issueInvite(db, b.id, s.id, t);
+    const link = `${helpers.base || ""}/panel/personel-davet?t=${token}`;
+    const wa = `https://wa.me/?text=${encodeURIComponent(`Merhaba ${s.name}, ${b.name} randevu paneline giriş için bağlantın: ${link}`)}`;
+    const body2 = html`<h1>${s.name} · panel girişi daveti</h1>
+<div class="card"><p>Bu bağlantıyı ${s.name} ile paylaşın. ${s.name} bağlantıyı açıp e-posta ve şifresini belirleyince yalnızca kendi takvimini görür; ayarları, diğer personelin randevularını ve telefon numaralarını göremez.</p>
+<div class="linkbox" style="word-break:break-all;background:#F4F8F9;border-radius:10px;padding:10px">${link}</div>
+<p class="muted">72 saat geçerli, tek kullanımlık. Sayfadan çıkınca tekrar gösterilmez; gerekirse yeni davet oluşturun.</p>
+<div class="actions"><a class="btn" href="${wa}" target="_blank" rel="noopener">WhatsApp'tan gönder</a><a class="btn ghost" href="/panel/personel">Personele dön</a></div></div>`;
+    return r.send(200, layout({ ...ctx, active: "personel" }, "Panel girişi daveti", body2));
+  }
+  if ((mm = /^\/panel\/personel\/(\d{1,12})\/giris-kaldir$/.exec(path)) && method === "POST") {
+    const s = staffMod.getStaff(db, b.id, Number(mm[1]));
+    if (!s) return notFound(r, views);
+    personelGiris.removeAccount(db, b.id, s.id);
+    return r.redirect("/panel/personel?m=personel_giris_kaldirildi");
   }
 
   if ((mm = /^\/panel\/personel\/(\d{1,12})\/durum$/.exec(path)) && method === "POST") {

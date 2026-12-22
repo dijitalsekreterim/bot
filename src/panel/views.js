@@ -111,7 +111,7 @@ const TABS = [
 
 // head: yalnızca kendi ürettiğimiz ek <style> (ör. kurulum sihirbazının görünüm geçişleri)
 function doc(title, body, head = "") {
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} · Dijital Sekreterim</title><style>${CSS}</style>${render(head)}</head><body>${render(body)}</body></html>`;
+  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} · Dijital Sekreterim</title><style>${CSS}</style>${require("./pwa").HEAD}${render(head)}</head><body>${render(body)}</body></html>`;
 }
 
 function flashBox(flash) {
@@ -158,6 +158,7 @@ const takviTour = (r) =>
 
 // Randevular sayfasının üstünde: tek cümleyle randevu kutusu ve "Şimdi geldi" düğmesi (JavaScript gerekmez)
 function quickBox(ctx) {
+  if (ctx.staffSelf) return ""; // personel girişi: tek cümleyle ekleme yok, "+ Randevu ekle" formu var
   return html`<form class="card quick" method="post" action="/panel/hizli">${csrfField(ctx.csrf)}
 <label for="hizli-q">Tek cümleyle randevu</label>
 <div class="qrow"><input id="hizli-q" type="text" name="q" maxlength="200" placeholder="Örn. Ali yarın 15:00 saç kesimi Ahmet" autocomplete="off" enterkeyhint="send" aria-describedby="hizli-ipucu"><button class="btn" type="submit">Ekle</button></div>
@@ -173,7 +174,7 @@ function layout(ctx, title, body) {
     html`<header class="top"><a class="brand" href="/panel/randevular">dijital<span>sekreterim</span></a>
 <span class="biz">${ctx.business.name}</span>
 <form method="post" action="/panel/cikis">${csrfField(ctx.csrf)}<button class="linkbtn" type="submit">Çıkış</button></form></header>
-<nav class="tabs">${[...TABS, ...(ctx.extraTabs || [])].map(([k, href, label]) => html`<a href="${href}"${raw(k === ctx.active ? ' class="on"' : "")}>${label}</a>`)}</nav>
+<nav class="tabs">${[...(ctx.tabs || TABS), ...(ctx.extraTabs || [])].map(([k, href, label]) => html`<a href="${href}"${raw(k === ctx.active ? ' class="on"' : "")}>${label}</a>`)}</nav>
 <main>${ctx.banner || ""}${flashBox(ctx.flash)}${r ? takviCheer(r.cheer) : ""}${r && ctx.showSetupCard ? setupCard(r.checklist) : ""}${body}</main>
 ${r ? [takviHelp({ ...ctx, rehber: { ...r, tips: r.tipsFor(ctx.active) } }), takviTour(r)] : ""}`,
     r ? TAKVI_HEAD : ""
@@ -279,7 +280,7 @@ ${groups.length
 
 // Randevu ayrıntısı (takvimde kutuya dokununca); iptal edilebiliyorsa mevcut iptal ekranına bağlantı
 function detailPage(ctx, { appt, nowMs, noShows = 0, extra = "" }) {
-  const canCancel = appt.status === "confirmed" && appt.start_ms > nowMs;
+  const canCancel = !ctx.staffSelf && appt.status === "confirmed" && appt.start_ms > nowMs; // personel iptal edemez
   const att = attendanceButtons(appt, nowMs, ctx.csrf);
   const body = html`<h1>Randevu</h1>
 <div class="card"><p><b>${appt.service_name}</b>${appt.staff_name ? html` · ${appt.staff_name}` : ""} ${statusBadge(appt, nowMs)}${confirmedBadge(appt)}<br>${fmtDate(appt.start_ms)}, ${fmtTime(appt.start_ms)}–${fmtTime(appt.end_ms)}<br>

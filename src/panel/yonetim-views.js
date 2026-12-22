@@ -130,13 +130,14 @@ ${legal.acceptanceCheckbox(!!values.sozlesmeler)}
 }
 
 // ---- Davet ile hesap açma
-function invitePage({ csrf, token, businessName, values = {}, error }) {
+// action: kabul formunun adresi (işletme sahibi daveti ya da personel daveti); staffName: personel davetinde gösterilir
+function invitePage({ csrf, token, businessName, values = {}, error, action = "/panel/davet", staffName = null }) {
   return authLayout(
     "Hesap oluştur",
     html`<div class="card"><h1>Hesabınızı oluşturun</h1>
-<p class="muted"><b>${businessName}</b> paneline erişim için davet edildiniz. Bu bağlantı yalnızca bir kez kullanılabilir.</p>
+<p class="muted"><b>${businessName}</b> paneline ${staffName ? html`<b>${staffName}</b> olarak (yalnızca kendi takviminiz) ` : ""}erişim için davet edildiniz. Bu bağlantı yalnızca bir kez kullanılabilir.</p>
 ${errBox(error)}
-<form method="post" action="/panel/davet">${csrfField(csrf)}<input type="hidden" name="t" value="${token}">
+<form method="post" action="${action}">${csrfField(csrf)}<input type="hidden" name="t" value="${token}">
 <label for="owner_name">Adınız soyadınız</label><input id="owner_name" type="text" name="owner_name" value="${values.owner_name || ""}" maxlength="80" autocomplete="name" required>
 <label for="email">E-posta</label><input id="email" type="email" name="email" value="${values.email || ""}" maxlength="120" autocomplete="username" required>
 <label for="password">Şifre (en az 10 karakter)</label><input id="password" type="password" name="password" minlength="10" maxlength="200" autocomplete="new-password" required>

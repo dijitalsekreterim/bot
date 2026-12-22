@@ -154,6 +154,7 @@ function createYonetim(db, kit) {
   async function publicRoute(req, r, a) {
     if (a.path === "/panel/kayit") await signup(req, r, a);
     else if (a.path === "/panel/davet") await invite(r, a);
+    else if (a.path === "/panel/personel-davet") await staffInvite(r, a);
     else if (a.path === "/panel/sifre-sifirla") await reset(r, a);
     else if (a.path === "/panel/sifremi-unuttum" && a.method === "GET") r.send(200, yv.forgotPage());
     else return false;
@@ -267,6 +268,52 @@ function createYonetim(db, kit) {
       throw e;
     }
     log(`Davetle panel hesabı oluşturuldu (işletme #${business.id})`);
+    startSession(r, userId, t);
+    return r.redirect("/panel/randevular?m=davet");
+  }
+
+  // Personel daveti: hesap "personel" rolüyle ve personel kaydına bağlı açılır (yalnızca kendi takvimi)
+  async function staffInvite(r, { url, method, body, cookies, t }) {
+    const token = method === "GET" ? url.searchParams.get("t") : body.t;
+    const row = yon.findToken(db, "personel", token, t);
+    const business = row && yon.getBusinessRow(db, row.business_id);
+    const staff = row && business && require("../staff").getStaff(db, business.id, row.staff_id);
+    if (!row || !business || !staff || !staff.active) {
+      return r.send(404, views.messagePage("Bağlantı geçersiz", "Davet bağlantısı geçersiz, kullanılmış ya da süresi dolmuş. İşletme sahibinden yeni bağlantı isteyin.", { href: "/panel/giris", label: "Giriş sayfası" }));
+    }
+    const page = (status, extra) => r.send(status, yv.invitePage({ csrf: extra.csrf, token, businessName: business.name, action: "/panel/personel-davet", staffName: staff.name, values: extra.values || { owner_name: staff.name }, error: extra.error }));
+    if (method === "GET") return page(200, { csrf: ensurePre(cookies, r) });
+    const pre = checkPre(cookies, body);
+    if (!pre) return forbidden(r);
+    const values = { owner_name: clean(body.owner_name, 80), email: clean(body.email, 120).toLowerCase() };
+    const fail = (error) => page(400, { csrf: pre, values, error });
+    if (values.owner_name.length < 2 || values.owner_name.length > 80) return fail("Adınızı ve soyadınızı yazın.");
+    if (!validEmail(values.email)) return fail("Geçerli bir e-posta adresi girin.");
+    const pw = String(body.password || "");
+    if (pw.length < auth.MIN_PASSWORD || pw.length > auth.MAX_PASSWORD) return fail("Şifre 10–200 karakter olmalı.");
+    if (pw !== String(body.password2 || "")) return fail("Şifreler birbirini tutmuyor.");
+    if (pdb.getUserByEmail(db, values.email)) return fail("Bu e-posta ile zaten bir hesap var.");
+    const pg = require("./personel-giris");
+    if (pg.accountOf(db, business.id, staff.id)) return fail("Bu personelin zaten bir panel hesabı var.");
+    const hash = await auth.hashPassword(pw);
+    let userId;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!yon.consumeToken(db, row.token_hash, t)) {
+        db.exec("ROLLBACK");
+        return r.send(410, views.messagePage("Bağlantı kullanıldı", "Bu davet bağlantısı az önce kullanıldı.", { href: "/panel/giris", label: "Giriş yap" }));
+      }
+      if (pdb.getUserByEmail(db, values.email) || pg.accountOf(db, business.id, staff.id)) {
+        db.exec("ROLLBACK");
+        return fail("Bu e-posta ile ya da bu personel için zaten bir hesap var.");
+      }
+      userId = pg.createAccount(db, { email: values.email, passwordHash: hash, businessId: business.id, staffId: staff.id, name: values.owner_name, nowMs: t });
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    log(`Personel panel hesabı oluşturuldu (işletme #${business.id}, personel #${staff.id})`);
     startSession(r, userId, t);
     return r.redirect("/panel/randevular?m=davet");
   }
