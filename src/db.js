@@ -79,7 +79,8 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data",
   require("./hizli").migrate(db);
   require("./katilim").migrate(db);
   require("./sss").migrate(db);
-  require("./kasa").migrate(db); // müşteri kartı, kasa ödemeleri, personel prim yüzdesi (eklemeli) // akıllı cevaplar: ek işletme bilgileri ve cevaplanamayan sorular (eklemeli) // "Geliyorum" onayı ve Geldi / Gelmedi sütunları (eklemeli) // randevunun kaynağı (bot / panel / şimdi geldi) sütunu (eklemeli)
+  require("./kasa").migrate(db);
+  require("./bekleme").migrate(db); // bekleme listesi, tekrar gelme, .ics anahtarı, randevu bağlantısı kısa adı (eklemeli) // müşteri kartı, kasa ödemeleri, personel prim yüzdesi (eklemeli) // akıllı cevaplar: ek işletme bilgileri ve cevaplanamayan sorular (eklemeli) // "Geliyorum" onayı ve Geldi / Gelmedi sütunları (eklemeli) // randevunun kaynağı (bot / panel / şimdi geldi) sütunu (eklemeli)
   return db;
 }
 

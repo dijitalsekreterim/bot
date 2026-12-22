@@ -118,6 +118,23 @@ const server = http.createServer((req, res) => {
     return send(res, 200, "Dijital Sekreterim bot çalışıyor ✅");
   }
 
+  // "Takvimime ekle": /ics/<rastgele anahtar>.ics (kişisel veri yok)
+  let m;
+  if (req.method === "GET" && (m = /^\/ics\/([0-9a-f]{32})\.ics$/.exec(url.pathname))) {
+    const ics = require("./src/bekleme").icsFor(db, m[1], Date.now());
+    if (!ics) return send(res, 404, "Bulunamadı");
+    res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'attachment; filename="randevu.ics"', "Cache-Control": "no-store" });
+    return res.end(ics);
+  }
+  // İşletmenin randevu bağlantısı: /r/<kısa ad> -> wa.me
+  if (req.method === "GET" && (m = /^\/r\/([a-z0-9-]{3,40})$/.exec(url.pathname))) {
+    const r = require("./src/bekleme").redirectFor(db, m[1]);
+    if (!r) return send(res, 404, "Bulunamadı");
+    if (!r.url) return send(res, 200, "Bu işletmenin WhatsApp randevu hattı yakında açılacak.");
+    res.writeHead(302, { Location: r.url, "Cache-Control": "no-store" });
+    return res.end();
+  }
+
   if (url.pathname === "/flows" && req.method === "POST") {
     if (!flowEndpoint) return send(res, 503, "Form kapalı");
     return flowEndpoint.handle(req, res);
@@ -200,6 +217,8 @@ async function reminderTick() {
       { log }
     );
     await require("./src/review").runReviewRequests(db, Date.now(), reminderSender, { log });
+    // Tekrar gelme hatırlatması: yalnızca REBOOK_TEMPLATE girildiyse (şablon); yoksa liste panelde kalır
+    await require("./src/bekleme").runRebook(db, Date.now(), reminderSender, { log });
   } catch (e) {
     log("Hatırlatma hatası:", e.stack || e.message);
   } finally {

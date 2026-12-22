@@ -448,3 +448,48 @@ test("istatistik sayfası açılır ve aralık seçilir", async () => {
     }
   } finally { await env.close(); }
 });
+
+// ---- Bekleyenler ve randevu bağlantısı (panel)
+test("randevu linki sayfası: bağlantı, QR, afiş ve kısa ad değiştirme", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const p = await c.get("/panel/randevu-linki");
+    assert.equal(p.status, 200);
+    assert.match(p.text, /\/r\/kuafor-a/);
+    assert.match(p.text, /<svg/);
+    assert.match((await c.get("/panel/randevu-linki/afis")).text, /WhatsApp'tan randevu alın/);
+    assert.match((await c.post("/panel/randevu-linki", { slug: "Yeni Ad" })).location, /m=link/);
+    assert.equal(env.db.prepare("SELECT slug FROM businesses WHERE id = ?").get(env.A).slug, "yeni-ad");
+    assert.equal((await c.post("/panel/randevu-linki", { slug: "x" })).status, 400);
+  } finally { await env.close(); }
+});
+
+test("bekleyenler: bekleme listesi wa.me ile görünür, silinir; başka işletmeninki görünmez", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const bek = require("../src/bekleme");
+    const day = localToMs(2026, 12, 23, "00:00");
+    const s = svc(env, env.A, "Saç kesimi");
+    const sb = svc(env, env.B, "Saç kesimi");
+    const id = bek.join(env.db, { businessId: env.A, customerKey: "905551112299", serviceId: s.id, dayStart: day, nowMs: NOW }).id;
+    bek.join(env.db, { businessId: env.B, customerKey: "905551112288", serviceId: sb.id, dayStart: day, nowMs: NOW });
+    const l = await c.get("/panel/bekleyenler");
+    assert.match(l.text, /wa\.me\/905551112299/);
+    assert.ok(!l.text.includes("905551112288"));
+    await c.post("/panel/bekleyenler/sil", { id: String(id) });
+    assert.equal(bek.listWaiting(env.db, env.A, NOW).length, 0);
+  } finally { await env.close(); }
+});
+
+test("hizmette tekrar gelme süresi kaydedilir", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const s = svc(env, env.A, "Saç kesimi");
+    const r = await c.post(`/panel/hizmetler/${s.id}`, { name: "Saç kesimi", duration_min: "30", price_text: "300 TL", sort: "1", rebook_weeks: "4" });
+    assert.equal(r.status, 303);
+    assert.equal(env.db.prepare("SELECT rebook_weeks FROM services WHERE id = ?").get(s.id).rebook_weeks, 4);
+  } finally { await env.close(); }
+});
