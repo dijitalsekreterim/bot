@@ -260,11 +260,27 @@ ${staff.map((s) => html`<option value="${s.id}"${raw(String(values.staff_id) ===
 }
 
 // ---- Hizmetler
-function servicesPage(ctx, { services }) {
+// Süre metni: bekleme süreli hizmette parçalar da yazılır ("90 dk (30 + 40 bekleme + 20)")
+function durationText(s) {
+  const wait = Number(s.wait_min) || 0;
+  if (!wait || s.active_before_min == null) return `${s.duration_min} dk`;
+  return `${s.duration_min} dk (${s.active_before_min} + ${wait} bekleme + ${Number(s.active_after_min) || 0})`;
+}
+
+// Hizmet süresi randevu saat aralığına tam bölünmüyorsa öneri (ör. 45 dk, 30 dk aralık)
+function stepHint(services, step) {
+  const odd = (services || []).filter((s) => s.active !== 0 && Number(s.duration_min) % Number(step) !== 0);
+  if (!odd.length || Number(step) <= 15) return "";
+  const names = odd.slice(0, 3).map((s) => `${s.name} (${s.duration_min} dk)`).join(", ");
+  return html`<div class="flash ok">${names} süresi ${step} dakikalık randevu aralığına tam bölünmüyor; bu yüzden bazı boşluklar müşteriye önerilemeyebilir. <a href="/panel/ayarlar">Ayarlar</a>'dan randevu saat aralığını 15 dakika yapmanızı öneririz.</div>`;
+}
+
+function servicesPage(ctx, { services, step = 30 }) {
   const body = html`<h1>Hizmetler</h1>
+${stepHint(services, step)}
 ${services.length
   ? html`<ul class="list">${services.map(
-      (s) => html`<li class="card svc"><div><b>${s.name}</b> ${s.active ? "" : html`<span class="badge pas">Pasif</span>`}<div class="muted">${s.duration_min} dk${s.price_text ? html` · ${s.price_text}` : ""} · Sıra ${s.sort}</div></div>
+      (s) => html`<li class="card svc"><div><b>${s.name}</b> ${s.active ? "" : html`<span class="badge pas">Pasif</span>`}<div class="muted">${durationText(s)}${s.price_text ? html` · ${s.price_text}` : ""} · Sıra ${s.sort}</div></div>
 <div class="row" style="flex:0 0 auto"><a class="btn ghost sm" href="/panel/hizmetler/${s.id}">Düzenle</a>
 <form method="post" action="/panel/hizmetler/${s.id}/durum">${csrfField(ctx.csrf)}<input type="hidden" name="active" value="${s.active ? "0" : "1"}"><button class="btn sm${raw(s.active ? " ghost" : "")}" type="submit">${s.active ? "Pasif yap" : "Aktif yap"}</button></form></div></li>`
     )}</ul>`
@@ -274,15 +290,26 @@ ${services.length
   return layout({ ...ctx, active: "hizmetler" }, "Hizmetler", body);
 }
 
+// Bekleme alanları JavaScript olmadan çalışır: kutu işaretli değilken CSS (:has) ile gizlenir;
+// :has desteklemeyen eski tarayıcılarda alanlar hep görünür, kutu işaretli değilse kullanılmaz.
+const WAIT_CSS = html`<style>.waitbox{border:1px dashed #9FD3DF;border-radius:10px;padding:8px 10px;margin:8px 0}
+form:has(#has_wait:not(:checked)) .waitbox{display:none}</style>`;
+
 function serviceFormPage(ctx, { id, values = {}, error }) {
   const action = id ? `/panel/hizmetler/${id}` : "/panel/hizmetler/yeni";
-  const body = html`<h1>${id ? "Hizmeti düzenle" : "Hizmet ekle"}</h1>
+  const hasWait = values.has_wait != null ? !!values.has_wait : Number(values.wait_min) > 0;
+  const body = html`${WAIT_CSS}<h1>${id ? "Hizmeti düzenle" : "Hizmet ekle"}</h1>
 ${error ? html`<div class="flash err">${error}</div>` : ""}
 <form class="card" method="post" action="${action}">${csrfField(ctx.csrf)}
 <label for="name">Hizmet adı</label><input id="name" type="text" name="name" value="${values.name || ""}" maxlength="60" required>
 <div class="row"><div><label for="duration_min">Süre (dakika)</label><input id="duration_min" type="number" name="duration_min" value="${values.duration_min ?? 30}" min="5" max="480" required></div>
 <div><label for="sort">Sıra</label><input id="sort" type="number" name="sort" value="${values.sort ?? 0}" min="0" max="999"></div></div>
 <label for="price_text">Fiyat (isteğe bağlı, ör. 300 TL)</label><input id="price_text" type="text" name="price_text" value="${values.price_text || ""}" maxlength="40">
+<label class="check"><input type="checkbox" id="has_wait" name="has_wait" value="1"${raw(hasWait ? " checked" : "")}> Bu hizmette bekleme süresi var</label>
+<div class="waitbox"><p class="muted" style="margin:0 0 6px">Örn. boya: 30 dk sürme, 40 dk bekleme, 20 dk yıkama-fön. Bekleme sırasında bu süreye sığan başka bir randevu aynı personele verilebilir. Müşteri tek randevu ve toplam süreyi görür; işaretliyse yukarıdaki süre yerine üçünün toplamı kullanılır.</p>
+<div class="row"><div><label for="active_before_min">Uygulama (dk)</label><input id="active_before_min" type="number" name="active_before_min" value="${values.active_before_min ?? ""}" min="5" max="240"></div>
+<div><label for="wait_min">Bekleme (dk)</label><input id="wait_min" type="number" name="wait_min" value="${Number(values.wait_min) > 0 ? values.wait_min : ""}" min="5" max="240"></div>
+<div><label for="active_after_min">Bitiriş (dk)</label><input id="active_after_min" type="number" name="active_after_min" value="${hasWait ? values.active_after_min ?? 0 : ""}" min="0" max="240"></div></div></div>
 <div class="actions"><button class="btn" type="submit">Kaydet</button><a class="btn ghost" href="/panel/hizmetler">Vazgeç</a></div></form>`;
   return layout({ ...ctx, active: "hizmetler" }, id ? "Hizmeti düzenle" : "Hizmet ekle", body);
 }
@@ -308,14 +335,27 @@ ${DAY_ORDER.map((d) => {
 
 // ---- Ayarlar
 const STEPS = [10, 15, 20, 30, 60];
-function settingsPage(ctx, { values, error, email }) {
+const LEAD_OPTIONS = [15, 30, 60, 120];
+const BUFFER_LABELS = [[0, "Yok"], [5, "5 dk"], [10, "10 dk"], [15, "15 dk"]];
+function settingsPage(ctx, { values, error, email, services = [], hasStaff = false }) {
+  const sel = (a, b) => raw(String(a) === String(b) ? " selected" : "");
+  // Listede olmayan eski değer (ör. 45) kaybolmasın: "(mevcut)" olarak eklenir
+  const leads = LEAD_OPTIONS.includes(Number(values.min_lead_min)) || values.min_lead_min === "" ? LEAD_OPTIONS : [...LEAD_OPTIONS, Number(values.min_lead_min)].sort((a, b) => a - b);
   const body = html`<h1>Ayarlar</h1>
 ${error ? html`<div class="flash err">${error}</div>` : ""}
+${stepHint(services, values.slot_step_min)}
 <form class="card" method="post" action="/panel/ayarlar">${csrfField(ctx.csrf)}
 <label for="name">İşletme adı</label><input id="name" type="text" name="name" value="${values.name}" maxlength="80" required>
 <label for="slot_step_min">Randevu saat aralığı</label><select id="slot_step_min" name="slot_step_min">
-${STEPS.map((s) => html`<option value="${s}"${raw(String(values.slot_step_min) === String(s) ? " selected" : "")}>${s} dakikada bir</option>`)}</select>
-<label for="min_lead_min">En erken kaç dakika sonrasına randevu verilsin</label><input id="min_lead_min" type="number" name="min_lead_min" value="${values.min_lead_min}" min="0" max="1440" required>
+${STEPS.map((s) => html`<option value="${s}"${sel(values.slot_step_min, s)}>${s} dakikada bir</option>`)}</select>
+<label for="parallel_capacity">Aynı anda kaç müşteri alabilirsiniz?</label><input id="parallel_capacity" type="number" name="parallel_capacity" value="${values.parallel_capacity ?? 1}" min="1" max="20" required>
+<p class="muted" style="margin-top:4px">Koltuk ya da çalışan sayınız. Personel eklediyseniz her personel aynı anda bir müşteri alır.</p>
+${hasStaff ? html`<p class="muted"><b>Not:</b> Personel eklediğiniz için bu alan dikkate alınmıyor; her personel aynı anda bir müşteri alır.</p>` : ""}
+<label for="buffer_min">Randevular arası hazırlık süresi</label><select id="buffer_min" name="buffer_min">
+${BUFFER_LABELS.map(([v, l]) => html`<option value="${v}"${sel(values.buffer_min ?? 0, v)}>${l}</option>`)}</select>
+<p class="muted" style="margin-top:4px">Her randevudan sonra o personel ya da koltuk için eklenir; müşteriye gösterilmez.</p>
+<label for="min_lead_min">Müşteri en erken kaç dakika sonrasına randevu alabilir?</label><select id="min_lead_min" name="min_lead_min">
+${leads.map((v) => html`<option value="${v}"${sel(values.min_lead_min, v)}>${v} dakika${LEAD_OPTIONS.includes(v) ? "" : " (mevcut)"}</option>`)}</select>
 <label for="booking_days">Kaç gün ilerisine randevu alınabilsin (1–60)</label><input id="booking_days" type="number" name="booking_days" value="${values.booking_days}" min="1" max="60" required>
 <label for="max_active_per_customer">Müşteri başına en fazla aktif randevu (1–10)</label><input id="max_active_per_customer" type="number" name="max_active_per_customer" value="${values.max_active_per_customer}" min="1" max="10" required>
 <button class="btn block" type="submit">Kaydet</button></form>
@@ -352,6 +392,9 @@ module.exports = {
   detailPage,
   newAppointmentPage,
   servicesPage,
+  stepHint,
+  durationText,
+  LEAD_OPTIONS,
   serviceFormPage,
   hoursPage,
   settingsPage,

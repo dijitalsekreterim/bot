@@ -2,6 +2,7 @@
 // Yalnızca sunucuda üretilen HTML + CSS (panelde JavaScript yok, CSP'ye uygun).
 // Tüm sorgular giriş yapan işletmeyle sınırlıdır; çıktılar html`` ile kaçışlanır.
 const staffMod = require("../staff");
+const occupancy = require("../occupancy");
 const pdb = require("./db");
 const { html, raw, layout } = require("./views");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime } = require("../time");
@@ -92,7 +93,12 @@ function build(db, business, { view, anchorMs, staffId, nowMs }) {
       const day = Math.max(0, Math.min(n - 1, days.findIndex((d, i) => a.start_ms >= d.start && a.start_ms < (days[i + 1] ? days[i + 1].start : end))));
       const s = Math.round((a.start_ms - days[day].start) / 60000);
       const e = Math.min(24 * 60, Math.max(s + ROW_MIN, Math.round((a.end_ms - days[day].start) / 60000)));
-      return { a, day, s, e, color: a.staff_id != null && colorOf.has(a.staff_id) ? colorOf.get(a.staff_id) : null };
+      // Bekleme süreli hizmet: bekleme kısmı kutunun içinde oranla gösterilir; personel o arada boş sayılır
+      const total = a.end_ms - a.start_ms;
+      const wait = a.wait_start_ms != null && a.wait_end_ms != null && total > 0
+        ? { top: Number((((a.wait_start_ms - a.start_ms) / total) * 100).toFixed(2)), height: Number((((a.wait_end_ms - a.wait_start_ms) / total) * 100).toFixed(2)), ws: Math.round((a.wait_start_ms - days[day].start) / 60000), we: Math.round((a.wait_end_ms - days[day].start) / 60000) }
+        : null;
+      return { a, day, s, e, wait, color: a.staff_id != null && colorOf.has(a.staff_id) ? colorOf.get(a.staff_id) : null };
     });
 
   // Satır aralığı: görünen günlerin en erken açılışı – en geç kapanışı (30 dk'ya yuvarlanır), aralık dışı randevular da sığar
@@ -108,7 +114,8 @@ function build(db, business, { view, anchorMs, staffId, nowMs }) {
   for (let i = 0; i < n; i++) assignLanes(appts.filter((x) => x.day === i));
   // Tek takvim (personelsiz işletme ya da tek personel filtresi): dolu hücre bağlantı olmaz.
   // "Tümü" görünümünde başka personel boş olabileceği için hücre bağlantılı kalır.
-  const singleCalendar = !!staff || !staffList.some((s) => s.active);
+  // Aynı anda birden fazla müşteri alan personelsiz işletmede de hücre dolu sayılmaz (kapasite bot tarafında hesaplanır)
+  const singleCalendar = !!staff || (!staffList.some((s) => s.active) && occupancy.capacityOf(business) <= 1);
   return { view, first, days, n, lo, hi, appts, staffList, staff, singleCalendar, today: startOfLocalDay(nowMs), nowMs };
 }
 
@@ -135,7 +142,8 @@ function grid(cal, canAdd) {
       const startMs = d.start + min * 60000;
       const open = d.ranges.some(([a, b]) => min >= a && min + SLOT_MIN <= b);
       const cls = `cal-cell${open ? "" : " off"}${d.ranges.length ? "" : " closed"}${min % 60 ? " half" : ""}`;
-      const busy = cal.singleCalendar && cal.appts.some((x) => x.day === i && x.s < min + SLOT_MIN && x.e > min);
+      const inWait = (x) => x.wait && min >= x.wait.ws && min + SLOT_MIN <= x.wait.we;
+      const busy = cal.singleCalendar && cal.appts.some((x) => x.day === i && x.s < min + SLOT_MIN && x.e > min && !inWait(x));
       if (canAdd && open && !busy && startMs >= cal.nowMs) {
         const q = `date=${isoOf(d.start)}&time=${hhmm(min)}${cal.staff ? `&staff_id=${cal.staff.id}` : ""}`;
         const l = dayLabel(d.start);
@@ -151,7 +159,7 @@ function grid(cal, canAdd) {
     const w = `;width:calc(100% / ${x.lanes} - 3px);margin-left:calc(100% * ${x.lane} / ${x.lanes} + 1px)`;
     const a = x.a;
     parts.push(html`<a class="cal-appt ${x.color == null ? "sx" : `s${x.color}`}" href="/panel/randevular/${a.id}"${style(x.day + 2, row, Math.floor(span), w)}>
-<b>${fmtTime(a.start_ms)}</b> ${a.customer_name || a.known_name || "İsimsiz müşteri"}<span>${a.service_name}${a.staff_name ? html` · ${a.staff_name}` : ""}</span></a>`);
+<b>${fmtTime(a.start_ms)}</b> ${a.customer_name || a.known_name || "İsimsiz müşteri"}<span>${a.service_name}${a.staff_name ? html` · ${a.staff_name}` : ""}</span>${x.wait ? html`<span class="cal-wait" style="top:${x.wait.top}%;height:${x.wait.height}%">Bekleme</span>` : ""}</a>`);
   }
   const cols = cal.n === 1 ? "minmax(220px,1fr)" : "repeat(7,minmax(112px,1fr))";
   return html`<div class="cal-wrap"><div class="cal" style="grid-template-columns:52px ${raw(cols)};grid-template-rows:auto repeat(${rows},8px)">${parts}</div></div>`;
@@ -179,6 +187,8 @@ a.cal-cell:hover,a.cal-cell:focus{background:#E6F4F7;outline:none}
 .cal-cell.closed{background:#E4E9EC}
 .cal-appt{z-index:1;margin-top:1px;margin-bottom:1px;border-radius:6px;padding:2px 5px;font-size:12px;line-height:1.25;overflow:hidden;text-decoration:none;color:#1F2933;border-left:4px solid;justify-self:start;box-sizing:border-box}
 .cal-appt span{display:block;color:#3E4C59;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-appt{position:relative}
+.cal-appt .cal-wait{position:absolute;left:0;right:0;font-size:11px;color:#52606D;text-align:center;background:repeating-linear-gradient(135deg,rgba(255,255,255,.85) 0 6px,rgba(255,255,255,.45) 6px 12px);border-top:1px dashed #9AA5B1;border-bottom:1px dashed #9AA5B1;display:flex;align-items:center;justify-content:center}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
 .sx{background:#E6F4F7;border-color:#0E7490}
 .s0{background:#DBEAFE;border-color:#2563EB}.s1{background:#FCE7F3;border-color:#DB2777}.s2{background:#DCFCE7;border-color:#16A34A}.s3{background:#FEF3C7;border-color:#D97706}

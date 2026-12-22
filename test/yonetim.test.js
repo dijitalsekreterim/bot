@@ -575,7 +575,7 @@ test("kayıt: Berber sektörü başlangıç hizmetleri ve berber sorusu", async 
     assert.equal(r.status, 303);
     const b = yon.getBusinessRow(env.db, pdb.getUserByEmail(env.db, "berber@ornek.com").business_id);
     assert.equal(b.sector, "berber");
-    assert.equal(b.slot_step_min, 30);
+    assert.equal(b.slot_step_min, 15); // yeni kuaför/berber kayıtları 15 dk aralıkla başlar
     assert.deepEqual(db_.getServices(env.db, b.id).map((s) => [s.name, s.duration_min]), [["Saç kesimi", 30], ["Saç + sakal", 45], ["Sakal", 15]]);
     assert.equal(staffMod.questionFor(env.db, b), "Hangi berberimizden hizmet almak istersiniz?");
     assert.equal(staffMod.getSettings(env.db, b.id).askCustomer, false); // berberde personel seçtirme varsayılan kapalı

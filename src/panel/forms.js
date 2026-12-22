@@ -25,7 +25,24 @@ function validateService(body) {
   if (values.price_text.length > 40) return { values, error: "Fiyat en fazla 40 karakter olabilir." };
   const sort = intIn(values.sort, 0, 999);
   if (sort == null) return { values, error: "Sıra 0 ile 999 arasında bir tam sayı olmalı." };
-  return { values, service: { name: values.name, duration_min: duration, price_text: values.price_text || null, sort } };
+  // Bekleme süreli hizmet: uygulama + bekleme + bitiriş; toplam süre (duration_min) bunların toplamı olur
+  values.has_wait = body.has_wait === "1";
+  values.active_before_min = String(body.active_before_min ?? "").trim();
+  values.wait_min = String(body.wait_min ?? "").trim();
+  values.active_after_min = String(body.active_after_min ?? "").trim() || "0";
+  if (values.has_wait) {
+    const before = intIn(values.active_before_min, 5, 240);
+    if (before == null) return { values, error: "Uygulama süresi 5 ile 240 dakika arasında olmalı." };
+    const wait = intIn(values.wait_min, 5, 240);
+    if (wait == null) return { values, error: "Bekleme süresi 5 ile 240 dakika arasında olmalı." };
+    const after = intIn(values.active_after_min, 0, 240);
+    if (after == null) return { values, error: "Bitiriş süresi 0 ile 240 dakika arasında olmalı." };
+    const total = before + wait + after;
+    if (total > 480) return { values, error: "Uygulama, bekleme ve bitiriş toplamı en fazla 480 dakika olabilir." };
+    values.duration_min = String(total);
+    return { values, service: { name: values.name, duration_min: total, price_text: values.price_text || null, sort, active_before_min: before, wait_min: wait, active_after_min: after } };
+  }
+  return { values, service: { name: values.name, duration_min: duration, price_text: values.price_text || null, sort, active_before_min: duration, wait_min: 0, active_after_min: 0 } };
 }
 
 // Gece yarısı kapanışı veride "24:00"; formdaki saat kutusu bunu tutamadığı için "00:00" gösterilir
