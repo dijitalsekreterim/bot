@@ -27,14 +27,21 @@ function freshBusiness(db, id) {
 // Dönüş: { id, staffId } ya da { error: "gecmis" | "uygun_degil" | "dolu" | "kapali" }
 // staffId: müşterinin seçtiği personel; verilmezse ("Farketmez") uygun ve boş biri atanır (staffPrefer önce denenir).
 // business: çağıranın elindeki işletme (yalnızca kimliği kullanılır; kurallar işlem içinde veritabanından okunur).
-function tryBook(db, { business, service, startMs, nowMs, phone, name = null, staffId = null, staffPrefer = null }) {
+// owner: randevuyu işletme sahibi panelden giriyor. En erken randevu süresi ve randevu penceresi müşteriler içindir;
+// sahip için yalnızca geçmiş saat (1 dakika tolerans, "şimdi geldi" için) ve en fazla bir yıl sonrası sınırı uygulanır.
+function tryBook(db, { business, service, startMs, nowMs, phone, name = null, staffId = null, staffPrefer = null, owner = false }) {
   const validate = () => {
     const b = freshBusiness(db, business.id);
     if (!b || !b.active || require("./yonetim").isBlocked(b, nowMs)) return { error: "kapali" };
     const svc = db.prepare("SELECT * FROM services WHERE id = ? AND business_id = ? AND active = 1").get(service.id, b.id);
     if (!svc) return { error: "uygun_degil" };
-    if (startMs < nowMs + b.min_lead_min * 60000) return { error: "gecmis" };
-    if (startMs >= startOfLocalDay(nowMs) + (b.booking_days + 1) * DAY_MS) return { error: "uygun_degil" };
+    if (owner) {
+      if (startMs < nowMs - 60000) return { error: "gecmis" };
+      if (startMs > nowMs + 365 * DAY_MS) return { error: "uygun_degil" };
+    } else {
+      if (startMs < nowMs + b.min_lead_min * 60000) return { error: "gecmis" };
+      if (startMs >= startOfLocalDay(nowMs) + (b.booking_days + 1) * DAY_MS) return { error: "uygun_degil" };
+    }
     const endMs = startMs + occupancy.parts(svc).total * 60000;
     const dayStart = startOfLocalDay(startMs);
     if (!staffMod.hasActiveStaff(db, b.id)) {

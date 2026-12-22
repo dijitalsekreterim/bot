@@ -1,0 +1,295 @@
+// Panelde tek cümleyle randevu ve "Şimdi geldi": uçtan uca panel testleri
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const db_ = require("../src/db");
+const staffMod = require("../src/staff");
+const { createPanel } = require("../src/panel/router");
+const { localToMs, fmtTime } = require("../src/time");
+
+// Pazartesi 21 Aralık 2026, 10:00 İstanbul
+const NOW = localToMs(2026, 12, 21, "10:00");
+const PASSWORD = "cok-gizli-sifre-123";
+
+async function start() {
+  const db = db_.openDb(":memory:");
+  const A = db_.seedDemoBusiness(db, "111", "Kuaför A");
+  const B = db_.seedDemoBusiness(db, "222", "Kuaför B");
+  const clock = { t: NOW };
+  const logs = [];
+  const panel = createPanel(db, { now: () => clock.t, log: (...a) => logs.push(a.join(" ")), baseUrl: "https://ornek.test" });
+  const server = http.createServer(panel.handle);
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { db, A, B, clock, logs, panel, base, close: () => new Promise((r) => server.close(r)) };
+}
+
+class Client {
+  constructor(base) { this.base = base; this.jar = {}; }
+  async req(method, path, form) {
+    const headers = {};
+    const cookie = Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; ");
+    if (cookie) headers.cookie = cookie;
+    let body;
+    if (form) { headers["content-type"] = "application/x-www-form-urlencoded"; body = new URLSearchParams(form).toString(); }
+    const res = await fetch(this.base + path, { method, headers, body, redirect: "manual" });
+    for (const c of res.headers.getSetCookie()) {
+      const [nv] = c.split(";");
+      const i = nv.indexOf("=");
+      if (/Max-Age=0/.test(c) || !nv.slice(i + 1)) delete this.jar[nv.slice(0, i)];
+      else this.jar[nv.slice(0, i)] = nv.slice(i + 1);
+    }
+    return { status: res.status, location: res.headers.get("location"), text: await res.text() };
+  }
+  get(p) { return this.req("GET", p); }
+  async csrf() {
+    const r = await this.get("/panel/randevular");
+    return /name="csrf" value="([0-9a-f]+)"/.exec(r.text)[1];
+  }
+  async post(p, form) { return this.req("POST", p, { ...form, csrf: await this.csrf() }); }
+}
+
+async function owner(env, businessId = env.A, email = "sahip@ornek.com") {
+  const c = new Client(env.base);
+  const r = await c.req("POST", "/panel/kurulum", { t: env.panel.setupToken, business_id: String(businessId), email, password: PASSWORD, password2: PASSWORD });
+  assert.equal(r.status, 303);
+  return c;
+}
+
+const appts = (env, bid) => env.db.prepare("SELECT * FROM appointments WHERE business_id = ? AND status = 'confirmed' ORDER BY start_ms").all(bid);
+const svc = (env, bid, name) => db_.getServices(env.db, bid).find((s) => s.name === name);
+// Onay kartındaki Kaydet formunun alanları
+function cardFields(text) {
+  const f = /<form[^>]*action="\/panel\/hizli\/kaydet"[^>]*>([\s\S]*?)<\/form>/.exec(text);
+  assert.ok(f, "onay kartı yok");
+  const out = {};
+  for (const m of f[1].matchAll(/<input type="hidden" name="([a-z_]+)" value="([^"]*)"/g)) if (m[1] !== "csrf") out[m[1]] = m[2].replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  return out;
+}
+
+test("randevular sayfasında hızlı ekleme kutusu ve Şimdi geldi düğmesi var", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.get("/panel/randevular");
+    assert.match(r.text, /action="\/panel\/hizli"/);
+    assert.match(r.text, /Örn\. Ali yarın 15:00 saç kesimi/);
+    assert.match(r.text, /Klavyedeki mikrofonla söyleyebilirsiniz/);
+    assert.match(r.text, /href="\/panel\/simdi-geldi"/);
+    const l = await c.get("/panel/randevular?v=liste");
+    assert.match(l.text, /action="\/panel\/hizli"/);
+  } finally { await env.close(); }
+});
+
+test("tek cümle: onay kartı gösterilir, Kaydet ile randevu eklenir", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.post("/panel/hizli", { q: "Ali yarın 15:00 saç kesimi" });
+    assert.equal(r.status, 200);
+    assert.match(r.text, /Ali/);
+    assert.match(r.text, /15:00–15:30/);
+    assert.match(r.text, /Saç kesimi/);
+    assert.equal(appts(env, env.A).length, 0, "onaydan önce kayıt yok");
+    const f = cardFields(r.text);
+    const s = await c.post("/panel/hizli/kaydet", f);
+    assert.equal(s.status, 303);
+    assert.match(s.location, /m=eklendi/);
+    const [a] = appts(env, env.A);
+    assert.equal(fmtTime(a.start_ms), "15:00");
+    assert.equal(a.customer_name, "Ali");
+    assert.equal(a.source, "panel");
+    assert.match(a.customer_phone, /^elle:/);
+    // telefonsuz kayıtta hatırlatma denenmez
+    assert.equal(env.db.prepare("SELECT COUNT(*) n FROM reminders_sent WHERE appointment_id = ?").get(a.id).n, 2);
+    // kayıtlara ad yazılmaz
+    assert.ok(!env.logs.join("\n").includes("Ali"));
+  } finally { await env.close(); }
+});
+
+test("dolu saatte en yakın 3 boş saat düğme olarak önerilir", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const s = svc(env, env.A, "Saç kesimi");
+    const at = localToMs(2026, 12, 22, "15:00");
+    db_.bookAppointment(env.db, { businessId: env.A, serviceId: s.id, phone: "905550000001", name: "X", startMs: at, endMs: at + 30 * 60000, nowMs: NOW });
+    const r = await c.post("/panel/hizli", { q: "Veli yarın 15:00 saç kesimi" });
+    assert.match(r.text, /dolu/);
+    const times = [...r.text.matchAll(/name="time" value="(\d\d:\d\d)"/g)].map((m) => m[1]);
+    assert.deepEqual(times, ["14:00", "14:30", "15:30"]);
+    // önerilen saatle kayıt
+    const forms = [...r.text.matchAll(/<form[^>]*action="\/panel\/hizli\/kaydet"[^>]*>([\s\S]*?)<\/form>/g)];
+    const f = {};
+    for (const m of forms[0][1].matchAll(/name="([a-z_]+)" value="([^"]*)"/g)) if (m[1] !== "csrf") f[m[1]] = m[2];
+    assert.equal((await c.post("/panel/hizli/kaydet", f)).status, 303);
+    assert.equal(appts(env, env.A).length, 2);
+  } finally { await env.close(); }
+});
+
+test("kaydetme anında dolmuşsa çift randevu olmaz", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.post("/panel/hizli", { q: "Ali yarın 15:00 saç kesimi" });
+    const f = cardFields(r.text);
+    const s = svc(env, env.A, "Saç kesimi");
+    const at = localToMs(2026, 12, 22, "15:00");
+    db_.bookAppointment(env.db, { businessId: env.A, serviceId: s.id, phone: "905550000001", name: "X", startMs: at, endMs: at + 30 * 60000, nowMs: NOW });
+    const x = await c.post("/panel/hizli/kaydet", f);
+    assert.equal(x.status, 409);
+    assert.match(x.text, /dolu/);
+    assert.equal(appts(env, env.A).length, 1);
+  } finally { await env.close(); }
+});
+
+test("çalışma saati dışı ve geçmiş saat reddedilir", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.post("/panel/hizli", { q: "Ali yarın 21:00 saç kesimi" });
+    assert.match(r.text, /çalışma saatleri dışında/);
+    const f = { service_id: String(svc(env, env.A, "Saç kesimi").id), date: "2026-12-21", time: "09:00", name: "Ali", phone: "", staff_id: "" };
+    const x = await c.post("/panel/hizli/kaydet", f);
+    assert.equal(x.status, 400);
+    assert.equal(appts(env, env.A).length, 0);
+  } finally { await env.close(); }
+});
+
+test("telefon verilirse KVKK bilgilendirme kutusu zorunlu; kayıttan sonra WhatsApp bağlantısı sunulur", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.post("/panel/hizli", { q: "Ayşe 0555 111 22 33 yarın 11:00 boya" });
+    assert.match(r.text, /Müşteriye WhatsApp bildirimi için bilgi verildi/);
+    const f = cardFields(r.text);
+    assert.equal(f.phone, "05551112233");
+    const x = await c.post("/panel/hizli/kaydet", f);
+    assert.equal(x.status, 400);
+    assert.equal(appts(env, env.A).length, 0);
+    const ok = await c.post("/panel/hizli/kaydet", { ...f, bilgi: "1" });
+    assert.equal(ok.status, 200);
+    assert.match(ok.text, /href="https:\/\/wa\.me\/905551112233\?text=/);
+    assert.match(ok.text, /Onay mesajını WhatsApp'tan gönder/);
+    const [a] = appts(env, env.A);
+    assert.equal(a.customer_phone, "905551112233");
+    // otomatik WhatsApp gönderilmez, telefon kayıtlara yazılmaz
+    assert.ok(!env.logs.join("\n").includes("5551112233"));
+  } finally { await env.close(); }
+});
+
+test("eksik hizmet: hizmet seçenekleri kutucuk olarak sorulur", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.post("/panel/hizli", { q: "Ali yarın 15:00" });
+    assert.match(r.text, /Hangi hizmet/);
+    assert.match(r.text, /name="service_id" value="\d+"/);
+  } finally { await env.close(); }
+});
+
+test("personelli işletme: adı geçen personele yazılır, başkasının adı eşleşmez", async () => {
+  const env = await start();
+  try {
+    const all = db_.getServices(env.db, env.A).map((s) => s.id);
+    const ahmet = staffMod.addStaff(env.db, env.A, { name: "Ahmet", serviceIds: all }, NOW);
+    staffMod.addStaff(env.db, env.A, { name: "Mehmet", serviceIds: all }, NOW);
+    staffMod.addStaff(env.db, env.B, { name: "Zübeyde", serviceIds: db_.getServices(env.db, env.B).map((s) => s.id) }, NOW);
+    const c = await owner(env);
+    const r = await c.post("/panel/hizli", { q: "Can yarın 14:00 saç kesimi ahmetle" });
+    const f = cardFields(r.text);
+    assert.equal(f.staff_id, String(ahmet));
+    assert.equal((await c.post("/panel/hizli/kaydet", f)).status, 303);
+    assert.equal(appts(env, env.A)[0].staff_id, ahmet);
+    // başka işletmenin personel kimliği reddedilir
+    const zub = env.db.prepare("SELECT id FROM staff WHERE name = 'Zübeyde'").get().id;
+    const bad = await c.post("/panel/hizli/kaydet", { ...f, time: "16:00", staff_id: String(zub) });
+    assert.equal(bad.status, 400);
+  } finally { await env.close(); }
+});
+
+test("Şimdi geldi: iki dokunuşta şu an başlayan randevu", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const g = await c.get("/panel/simdi-geldi");
+    assert.equal(g.status, 200);
+    const s = svc(env, env.A, "Saç kesimi");
+    assert.match(g.text, new RegExp(`name="service_id" value="${s.id}"`));
+    const r = await c.post("/panel/simdi-geldi", { service_id: String(s.id) });
+    assert.equal(r.status, 303);
+    assert.match(r.location, /m=simdi_geldi/);
+    const [a] = appts(env, env.A);
+    assert.equal(a.start_ms, NOW);
+    assert.equal(a.source, "simdi");
+  } finally { await env.close(); }
+});
+
+test("Şimdi geldi cümlesi doğrudan kaydeder; koltuk doluysa en yakın saat söylenir", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.post("/panel/hizli", { q: "şimdi geldi saç kesimi" });
+    assert.equal(r.status, 303);
+    assert.equal(appts(env, env.A).length, 1);
+    const again = await c.post("/panel/simdi-geldi", { service_id: String(svc(env, env.A, "Saç kesimi").id) });
+    assert.equal(again.status, 409);
+    assert.match(again.text, /10:30/);
+    assert.equal(appts(env, env.A).length, 1);
+  } finally { await env.close(); }
+});
+
+test("iptal komutu tek eşleşmede iptal ekranını açar, başka işletmenin randevusu bulunmaz", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const at = localToMs(2026, 12, 25, "14:00");
+    const sa = svc(env, env.A, "Saç kesimi");
+    const sb = svc(env, env.B, "Saç kesimi");
+    const id = db_.bookAppointment(env.db, { businessId: env.A, serviceId: sa.id, phone: "905550000001", name: "X", startMs: at, endMs: at + 30 * 60000, nowMs: NOW });
+    const r = await c.post("/panel/hizli", { q: "cuma 14:00'ü iptal et" });
+    assert.equal(r.status, 303);
+    assert.equal(r.location, `/panel/randevular/${id}/iptal`);
+    env.db.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ?").run(id);
+    db_.bookAppointment(env.db, { businessId: env.B, serviceId: sb.id, phone: "905550000002", name: "Y", startMs: at, endMs: at + 30 * 60000, nowMs: NOW });
+    const none = await c.post("/panel/hizli", { q: "cuma 14:00'ü iptal et" });
+    assert.equal(none.status, 200);
+    assert.match(none.text, /randevu bulunamadı/);
+  } finally { await env.close(); }
+});
+
+test("yarın kim var ve bugün boşluk var mı", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const s = svc(env, env.A, "Boya");
+    const at = localToMs(2026, 12, 22, "11:00");
+    db_.bookAppointment(env.db, { businessId: env.A, serviceId: s.id, phone: "905550000001", name: "Fatma", startMs: at, endMs: at + 90 * 60000, nowMs: NOW });
+    const w = await c.post("/panel/hizli", { q: "yarın kim var" });
+    assert.match(w.text, /Fatma/);
+    assert.match(w.text, /11:00/);
+    const f = await c.post("/panel/hizli", { q: "bugün boşluk var mı" });
+    assert.match(f.text, /Saç kesimi/);
+    assert.match(f.text, /10:00/);
+  } finally { await env.close(); }
+});
+
+test("anlaşılmayan cümlede yardım ve örnekler", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.post("/panel/hizli", { q: "merhaba nasılsın" });
+    assert.equal(r.status, 200);
+    assert.match(r.text, /Şöyle yazabilirsiniz/);
+    assert.equal((r.text.match(/name="q" value="/g) || []).length >= 4, true);
+  } finally { await env.close(); }
+});
+
+test("CSRF olmadan hızlı ekleme reddedilir", async () => {
+  const env = await start();
+  try {
+    const c = await owner(env);
+    const r = await c.req("POST", "/panel/hizli", { q: "Ali yarın 15:00 saç kesimi" });
+    assert.equal(r.status, 403);
+  } finally { await env.close(); }
+});

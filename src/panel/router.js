@@ -24,6 +24,7 @@ const abonelik = require("../abonelik");
 const odeme = require("../odeme");
 const rehber = require("../rehber");
 const takvi = require("../takvi");
+const { createHizliPage } = require("./hizli-page");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
@@ -60,6 +61,7 @@ const FLASH = {
   iptal_yok: "Bu randevu bulunamadı ya da artık iptal edilemiyor.",
   iptal_gecmis: "Başlama saati geçmiş randevular iptal edilemez.",
   eklendi: "Randevu eklendi.",
+  simdi_geldi: "Randevusuz gelen müşteri takvime şu andan başlayarak eklendi.",
   hizmet_eklendi: "Hizmet eklendi.",
   hizmet_guncellendi: "Hizmet güncellendi.",
   hizmet_durum: "Hizmet durumu güncellendi.",
@@ -165,6 +167,7 @@ function createPanel(db, opts = {}) {
   yon.migrate(db); // roller, işletme durumu/paketi, davet ve şifre bağlantıları
   flows.migrate(db); // WhatsApp formu (Flow) alanları
   kurulum.migrate(db); // kurulum sihirbazı alanları
+  const hizliPage = createHizliPage({ db, log, normalizePhone });
   rehber.migrate(db); // Takvi kurulum rehberi: kullanıcı başına tur durumu
   const setupToken = pdb.issueSetupToken(db, now());
   // Kurulum bağlantısı kayda yazılmaz (anahtar içerir): yalnızca oluşturulduğu yazılır, bağlantı veritabanı
@@ -345,6 +348,7 @@ function createPanel(db, opts = {}) {
     if (path === "/panel/randevular" && method === "GET") return listPage(r, ctx, url, t, cookies);
 
     if (path === "/panel/randevular/yeni") return newAppointment(r, ctx, method, body, t, url);
+    if (path === "/panel/hizli" || path === "/panel/hizli/kaydet" || path === "/panel/simdi-geldi") return hizliPage.handle(r, ctx, { path, method, body, t });
 
     if ((mm = /^\/panel\/randevular\/(\d{1,12})$/.exec(path)) && method === "GET") {
       const appt = pdb.getAppointment(db, bid, Number(mm[1]));
@@ -632,6 +636,11 @@ function createPanel(db, opts = {}) {
       if (HHMM.test(q.get("time") || "")) values.time = q.get("time");
       const sid = intIn(q.get("staff_id"), 1, 1e12);
       if (sid && staff.some((s) => s.id === sid)) values.staff_id = String(sid);
+      // Hızlı ekleme kartındaki "Düzenle" ve boş saat kutucukları: hizmet, ad ve telefon da dolu gelir
+      const svid = intIn(q.get("service_id"), 1, 1e12);
+      if (svid && services.some((s) => s.id === svid && s.active)) values.service_id = String(svid);
+      if (q.get("name")) values.name = clean(q.get("name"), 80);
+      if (q.get("phone")) values.phone = clean(q.get("phone"), 20);
       return r.send(200, views.newAppointmentPage(ctx, { services, values, minDate, staff }));
     }
 

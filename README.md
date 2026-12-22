@@ -73,6 +73,16 @@ Bu bağlantıyı açıp e-posta, şifre (en az 10 karakter) ve yönetilecek işl
 
 **Güvenlik:** scrypt ile şifre özeti, 30 gün kayan oturum (HttpOnly, Secure, SameSite=Lax çerez), her formda CSRF anahtarı, e-posta ve IP başına 15 dakikada en fazla 5 hatalı giriş, tüm sorgular giriş yapan işletmeyle sınırlı, tüm çıktılar kaçışlanır, güvenlik başlıkları (CSP vb.), istek gövdesi en fazla 64 KB.
 
+## Tek cümleyle randevu ve "Şimdi geldi" (panel)
+
+- Randevular sayfasının üstündeki kutuya işletme sahibi "Ali yarın 15:00 saç kesimi Ahmet" gibi tek cümle yazar ya da klavyenin mikrofonuyla söyler. Bot önce bir onay kartı gösterir (ad · gün saat · hizmet · personel); kayıt yalnızca **Kaydet** ile yapılır. Saat doluysa ya da çalışma saati dışındaysa en yakın 3 boş saat düğme olarak gelir.
+- Anlaşılan diğer cümleler: "şimdi geldi sakal" (şu andan başlayan randevu), "cuma 14:00'ü iptal et" (iptal ekranını açar), "yarın kim var", "bugün boşluk var mı". Anlaşılmazsa örnek kutucuklar çıkar.
+- **＋ Şimdi geldi** düğmesi: hizmete dokun, randevu şu andan başlayarak yazılır (2 dokunuş).
+- Kayıt botla aynı `booking.tryBook` işleminden geçer (çalışma saatleri, personel saatleri ve izinleri, kapasite, bekleme ve hazırlık süresi). Sahip için en erken randevu süresi ve randevu penceresi uygulanmaz; geçmiş saat ve bir yıldan uzak tarih kabul edilmez.
+- Telefon yazılırsa "Müşteriye WhatsApp bildirimi için bilgi verildi" kutusu zorunludur. Müşteriye otomatik WhatsApp gönderilmez; kayıttan sonra sahibin kendi telefonundan açacağı hazır metinli bir wa.me bağlantısı sunulur.
+- Randevunun kaynağı `appointments.source` sütununda tutulur: boş = bot ya da eski kayıt, `panel`, `simdi`. Sütun eklemelidir, eski kayıtlar değişmez.
+- Kod: `src/hizli.js` (ayrıştırıcı, saf fonksiyon), `src/panel/hizli-page.js` (sayfalar). Testler: `test/hizli.test.js`, `test/hizli-panel.test.js`.
+
 ## Personel
 
 Panel → **Personel** sayfasından işletme personel ekler: ad, isteğe bağlı kısa açıklama (ör. "Kadın saç"), aktif/pasif, yapabildiği hizmetler (hiçbiri seçilmezse tüm hizmetler), kendi çalışma saatleri (yoksa işletme saatleri; işletme saatlerinin dışına taşamaz, eski kayıtlar da boş saat hesabında işletme saatleriyle kırpılır), haftalık izin günü ve izinli tarihler.
