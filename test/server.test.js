@@ -21,7 +21,7 @@ test("server.js: geçersiz istek adresi süreci düşürmez", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ds-server-test-"));
   const port = 40000 + Math.floor(Math.random() * 20000);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
-    env: { ...process.env, PORT: String(port), DB_PATH: path.join(dir, "t.db"), DEMO_PHONE_NUMBER_ID: "123", WHATSAPP_TOKEN: "" },
+    env: { ...process.env, PORT: String(port), DB_PATH: path.join(dir, "t.db"), DEMO_PHONE_NUMBER_ID: "123", WHATSAPP_TOKEN: "", PAYTR_MERCHANT_ID: "", PAYTR_MERCHANT_KEY: "", PAYTR_MERCHANT_SALT: "" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let exited = false;
@@ -37,6 +37,7 @@ test("server.js: geçersiz istek adresi süreci düşürmez", async () => {
     }
     assert.match(await raw(port, "/health"), /^HTTP\/1\.1 200/);
     assert.match(await raw(port, "/panel/giris"), /^HTTP\/1\.1 200/);
+    assert.match(await raw(port, "/odeme/paytr/bildirim"), /^HTTP\/1\.1 404/); // PAYTR_* yokken özellik kapalı
     assert.equal(exited, false);
   } finally {
     child.kill();

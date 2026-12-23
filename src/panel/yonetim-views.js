@@ -39,11 +39,16 @@ function options(map, current) {
 }
 
 // ---- Panel üst uyarısı (deneme / askı)
+const WHY = {
+  deneme_bitti: "Deneme süreniz sona erdi.",
+  askida: "Hesabınız askıya alındı.",
+  iptal: "Hesabınız iptal edildi.",
+  odeme_gecikti: "Ödeme süreniz doldu.",
+};
 function banner(access) {
   if (!access) return "";
   if (!access.ok) {
-    const why =
-      access.reason === "deneme_bitti" ? "Deneme süreniz sona erdi." : access.reason === "askida" ? "Hesabınız askıya alındı." : "Hesabınız iptal edildi.";
+    const why = WHY[access.reason] || WHY.iptal;
     return html`<div class="flash err"><b>${why}</b> Panel şu an sadece görüntüleme modunda ve bot yeni randevu almıyor. <a href="/panel/abonelik">Devam etmek için tıklayın</a></div>`;
   }
   if (access.trialMsLeft != null) {
@@ -57,13 +62,14 @@ function banner(access) {
 function statusBadge(b, nowMs) {
   const a = yon.businessAccess(b, nowMs);
   if (a.reason === "deneme_bitti") return html`<span class="badge no">Deneme bitti</span>`;
+  if (a.reason === "odeme_gecikti") return html`<span class="badge no">Ödeme gecikti</span>`;
   const cls = b.status === "aktif" ? "ok" : b.status === "deneme" ? "pas" : "no";
   return html`<span class="badge ${cls}">${yon.STATUSES[b.status] || b.status}</span>`;
 }
 
 // ---- Abonelik / devam sayfası
 // İptal bölümü: iptal edilmemişse "Aboneliği iptal et"; iptal edildiyse bitiş tarihi ve (dönem bitmediyse) "İptali geri al"
-function cancelSection(ctx, { access, nowMs }) {
+function cancelSection(ctx, { access, nowMs, canRestart = false }) {
   const b = ctx.business;
   const st = abonelik.state(b, nowMs);
   if (st.canceled && st.pending) {
@@ -71,7 +77,7 @@ function cancelSection(ctx, { access, nowMs }) {
 <form method="post" action="/panel/abonelik/iptal-geri-al">${csrfField(ctx.csrf)}<button class="btn" type="submit">İptali geri al</button></form></div>`;
   }
   if (st.canceled) {
-    return html`<div class="card"><p>Aboneliğiniz ${longDate(st.effectiveMs)} tarihinde sona erdi. Yeniden başlamak için bizimle iletişime geçin: <a href="tel:+905309302972">${yon.SUPPORT_PHONE}</a></p></div>`;
+    return html`<div class="card"><p>Aboneliğiniz ${longDate(st.effectiveMs)} tarihinde sona erdi. Yeniden başlamak için ${canRestart ? "yukarıdan paketinizi seçip ödeme yapabilir ya da " : ""}bizimle iletişime geçebilirsiniz: <a href="tel:+905309302972">${yon.SUPPORT_PHONE}</a></p></div>`;
   }
   if (!access.ok) return "";
   return html`<div class="card"><p class="muted">Aboneliğinizi dilediğiniz zaman iptal edebilirsiniz. Hizmet, ödediğiniz (ya da deneme) döneminin sonuna kadar devam eder.</p><a class="btn ghost sm" href="/panel/abonelik/iptal">Aboneliği iptal et</a></div>`;
@@ -88,21 +94,27 @@ function cancelConfirmPage(ctx, { effectiveMs }) {
   return layout({ ...ctx, active: "abonelik" }, "Aboneliği iptal et", body);
 }
 
-function subscriptionPage(ctx, { access, nowMs = Date.now(), notice = null }) {
+// payment: ödeme açıksa (PAYTR_MERCHANT_ID girildiyse) src/panel/odeme-page.js'in ürettiği bölüm; yoksa eski metin
+function subscriptionPage(ctx, { access, nowMs = Date.now(), notice = null, payment = null }) {
   const b = ctx.business;
+  const late = access.reason === "deneme_bitti" ? " (süresi doldu)" : access.reason === "odeme_gecikti" ? " (ödeme süresi geçti)" : "";
   const body = html`${EXTRA_CSS}<h1>Abonelik</h1>${notice ? html`<div class="flash ok">${notice}</div>` : ""}
-<div class="card"><p><b>Durum:</b> ${yon.STATUSES[b.status] || b.status}${access.reason === "deneme_bitti" ? " (süresi doldu)" : ""}<br>
-<b>Paket:</b> ${yon.PLANS[b.plan] || b.plan} · ${yon.PERIODS[b.billing_period] || b.billing_period}${b.kurucu ? html` · <span class="badge ok">Kurucu müşteri %${yon.KURUCU_DISCOUNT} indirim</span>` : ""}
-${b.trial_ends_ms != null && b.status === "deneme" ? html`<br><b>Deneme bitişi:</b> ${fmtDateTime(b.trial_ends_ms)}` : ""}</p>
+<div class="card"><p><b>Durum:</b> ${yon.STATUSES[b.status] || b.status}${late}<br>
+<b>Paket:</b> ${yon.PLANS[b.plan] || b.plan} · ${yon.PERIODS[b.billing_period] || b.billing_period}
+${b.trial_ends_ms != null && b.status === "deneme" ? html`<br><b>Deneme bitişi:</b> ${fmtDateTime(b.trial_ends_ms)}` : ""}
+${b.paid_until_ms != null && b.status !== "deneme" ? html`<br><b>Ödenen dönemin bitişi:</b> ${fmtDateTime(b.paid_until_ms)}` : ""}</p>
 ${access.ok ? "" : html`<p>Paneliniz şu an sadece görüntüleme modunda. Randevularınızı görebilirsiniz ancak değişiklik yapılamaz; bot da müşterilerinize işletmeyi aramalarını söyler.</p>`}
-<p><b>Ödeme sistemi yakında.</b> Devam etmek ya da paket değiştirmek için bizimle iletişime geçin: <a href="tel:+905309302972">${yon.SUPPORT_PHONE}</a></p></div>
-<h2>Paketler</h2>
+${payment ? "" : html`<p><b>Ödeme sistemi yakında.</b> Devam etmek ya da paket değiştirmek için bizimle iletişime geçin: <a href="tel:+905309302972">${yon.SUPPORT_PHONE}</a></p>`}</div>
+${
+  payment ||
+  html`<h2>Paketler</h2>
 <div class="plans">${Object.entries(yon.PLANS).map(
     ([k, label]) => html`<div class="card"><b>${label}</b><div style="font-size:22px;font-weight:800;color:#0E7490">${tl(yon.PLAN_PRICES[k])} TL<span class="muted">/ay + KDV</span></div></div>`
   )}</div>
-<p class="muted">Yıllık ödemede 2 ay bedava. İlk ${yon.KURUCU_LIMIT} müşteriye ömür boyu %${yon.KURUCU_DISCOUNT} kurucu müşteri indirimi.</p>
+<p class="muted">Yıllık ödemede 2 ay bedava.</p>`
+}
 <h2>İptal</h2>
-${cancelSection(ctx, { access, nowMs })}`;
+${cancelSection(ctx, { access, nowMs, canRestart: !!payment && b.status !== "askida" && b.status !== "iptal" })}`;
   return layout({ ...ctx, active: "abonelik" }, "Abonelik", body);
 }
 
@@ -175,7 +187,7 @@ function adminHome(ctx, { businesses, kurucuLeft, nowMs, flash = null }) {
   const body = html`${EXTRA_CSS}<h1>Yönetim</h1>${flash ? html`<div class="flash ok">${flash}</div>` : ""}
 <div class="stats"><div class="stat"><b>${businesses.length}</b><span>İşletme</span></div>
 <div class="stat"><b>${kurucuLeft}</b><span>Kalan kurucu kontenjanı (${yon.KURUCU_LIMIT})</span></div></div>
-<div class="actions" style="margin:0 0 12px"><a class="btn accent" href="/panel/yonetim/isletmeler/yeni">+ İşletme ekle</a></div>
+<div class="actions" style="margin:0 0 12px"><a class="btn accent" href="/panel/yonetim/isletmeler/yeni">+ İşletme ekle</a> <a class="btn ghost" href="/panel/yonetim/odemeler">Ödemeler</a> <a class="btn ghost" href="/panel/yonetim/indirim-kodlari">İndirim kodları</a></div>
 ${businesses.length
   ? html`<div class="scroll"><table class="adm"><thead><tr><th>İşletme</th><th>Durum</th><th>Paket</th><th>Deneme bitişi</th><th>Kayıt</th><th>WhatsApp</th><th>30 gün randevu</th></tr></thead><tbody>
 ${businesses.map(
@@ -198,7 +210,7 @@ ${isNew ? "" : html`<p class="muted">Sektör değişince personel sorusunun vars
 <div class="row"><div><label for="status">Durum</label><select id="status" name="status">${options(yon.STATUSES, values.status)}</select></div>
 <div><label for="plan">Paket</label><select id="plan" name="plan">${options(yon.PLANS, values.plan)}</select></div></div>
 <label for="billing_period">Ödeme dönemi</label><select id="billing_period" name="billing_period">${options(yon.PERIODS, values.billing_period)}</select>
-<label class="check"><input type="checkbox" name="kurucu" value="1"${raw(values.kurucu ? " checked" : "")}> Kurucu müşteri (%${yon.KURUCU_DISCOUNT} ömür boyu indirim) · kalan kontenjan: ${kurucuLeft}</label>
+<label class="check"><input type="checkbox" name="kurucu" value="1"${raw(values.kurucu ? " checked" : "")}> Kurucu müşteri (yalnızca işaret; otomatik indirim uygulanmaz, indirim için kod tanımlayın) · kalan kontenjan: ${kurucuLeft}</label>
 <div class="row"><div><label for="trial_date">Deneme bitiş tarihi</label><input id="trial_date" type="date" name="trial_date" value="${values.trial_date || ""}"></div>
 <div><label for="trial_time">Saat</label><input id="trial_time" type="time" name="trial_time" value="${values.trial_time || ""}"></div></div>
 <p class="muted">Boş bırakılırsa deneme bitişi yok. Saat boşsa 23:59 kabul edilir.</p>
@@ -304,6 +316,9 @@ function linkPage(ctx, { title, link, expiresMs, note, backHref }) {
 }
 
 module.exports = {
+  EXTRA_CSS,
+  fmtDateTime,
+  tl,
   longDate,
   deletePage,
   cancelConfirmPage,

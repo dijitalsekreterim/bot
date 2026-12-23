@@ -33,6 +33,9 @@ const googlePage = require("./google-page");
 const pwa = require("./pwa");
 const personelGiris = require("./personel-giris");
 const beklemePage = require("./bekleme-page");
+const paytr = require("../paytr");
+const { createOdemePage } = require("./odeme-page");
+const odemeAdmin = require("./odeme-admin");
 const { DAY_MS, localParts, localToMs, startOfLocalDay, fmtTime, fmtDate } = require("../time");
 const { HHMM, clean, intIn, validateService, hoursToForm, parseHoursForm } = require("./forms");
 
@@ -49,6 +52,7 @@ const SAFE_RETURN = /^\/panel(\/[a-z0-9-]+){0,4}$/;
 const STATIC = {
   "/panel/static/takvi.css": { type: "text/css; charset=utf-8", body: takvi.CSS },
   "/panel/static/rehber.js": { type: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(__dirname, "static", "rehber.js"), "utf8") },
+  "/panel/static/odeme.js": { type: "text/javascript; charset=utf-8", body: require("./odeme-page").STATIC_JS }, // PayTR iframe ve sonuç bekleme
 };
 
 const SECURITY_HEADERS = {
@@ -220,6 +224,8 @@ function createPanel(db, opts = {}) {
   const clearCookie = (name) => auth.cookie(name, "", { maxAgeSec: 0, secure });
   // WhatsApp formu (Flows): public key, Graph API token'ı ve uç nokta adresi (yalnızca yönetim düğmeleri kullanır)
   const flowsCfg = { ...(opts.flows || {}), endpointUri: `${base}/flows` };
+  // Abonelik ödemesi (PayTR iFrame). PAYTR_MERCHANT_ID / KEY / SALT yoksa tamamen kapalı.
+  const odemePage = createOdemePage({ db, cfg: opts.paytr !== undefined ? opts.paytr : paytr.config(), fetch: opts.fetch || globalThis.fetch, base, log, now });
   const ext = createYonetim(db, { base, secure, preCookie: PRE_COOKIE, sessionMs: SESSION_MS, sessionCookie, loadSession: (c, t, r) => loadSession(c, t, r), normalizePhone, log, flows: flowsCfg, dbPath: opts.dbPath });
 
   async function handle(req, res) {
@@ -288,7 +294,7 @@ function createPanel(db, opts = {}) {
     // Roller ve deneme/askı durumu
     const role = yon.getRole(db, session.user_id);
     const access = yon.businessAccess(business, t);
-    ctx.banner = yv.banner(access);
+    ctx.banner = role === "personel" ? yv.banner(access) : odemePage.banner(access, business, t); // personel ödeme sayfasını göremez
     ctx.userId = session.user_id;
     // Personel girişi: yalnızca kendi takvimi, kendi randevusunu ekleme ve Geldi / Gelmedi
     if (role === "personel") {
@@ -311,6 +317,8 @@ function createPanel(db, opts = {}) {
     ];
     if (path === "/panel/yonetim" || path.startsWith("/panel/yonetim/")) {
       if (role !== "admin") return r.send(404, views.messagePage("Bulunamadı", "Aradığınız sayfa bulunamadı.", { href: "/panel/randevular", label: "Panele dön" }));
+      const adm = odemeAdmin.handle(r, ctx, { db, path, url, method, body, t, userId: session.user_id });
+      if (adm !== null) return adm;
       return ext.adminRoute(r, ctx, { path, url, method, body, t });
     }
     if (path === "/panel/abonelik" && method === "GET") {
@@ -318,9 +326,13 @@ function createPanel(db, opts = {}) {
       const st = abonelik.state(business, t);
       const notice =
         am === "abonelik_iptal" && st.pending ? `Aboneliğiniz iptal edildi. Hizmetiniz ${yv.longDate(st.effectiveMs)} tarihine kadar devam edecek.`
-        : am === "abonelik_geri" && !st.canceled ? "İptal geri alındı; aboneliğiniz devam ediyor." : null;
-      return r.send(200, yv.subscriptionPage(ctx, { access, nowMs: t, notice }));
+        : am === "abonelik_geri" && !st.canceled ? "İptal geri alındı; aboneliğiniz devam ediyor."
+        : am === "odeme_tamam" ? "Ödemeniz alındı, aboneliğiniz güncellendi. Teşekkür ederiz!" : null;
+      return r.send(200, odemePage.subscriptionPage(ctx, { access, nowMs: t, notice }));
     }
+    // Ödeme sayfaları (deneme bitse ya da ödeme süresi geçse de açık; yalnızca sahip/yönetici, personel yukarıda engellenir)
+    const od = await odemePage.handle(r, ctx, { req, path, method, body, url, t, session });
+    if (od !== null) return od;
     if (!access.ok && !ext.allowedWhenBlocked(path, method)) return r.redirect("/panel/abonelik");
     // Abonelik iptali: onay adımı, dönem sonuna kadar erişim, yenileme kapalı; dönem bitmeden geri alınabilir
     if (path === "/panel/abonelik/iptal") {
@@ -820,7 +832,7 @@ function createPanel(db, opts = {}) {
     return r.redirect("/panel/randevular?m=eklendi");
   }
 
-  return { handle, setupToken };
+  return { handle, setupToken, paytrCallback: odemePage.paytrCallback };
 }
 
 const isPanelPath = (pathname) => pathname === "/panel" || pathname.startsWith("/panel/");
