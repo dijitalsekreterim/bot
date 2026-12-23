@@ -31,6 +31,11 @@ Gizli bilgiler koda yazılmaz:
 - `AI_ENABLED`, `ANTHROPIC_API_KEY`, `AI_MODEL` (varsayılan `claude-haiku-5-5`), `AI_DAILY_LIMIT` (varsayılan 200; işletme başına günlük): Yapay zekâ ile akıcı cevap (deneme). Varsayılan kapalı. Ayrıntı: "Yapay zekâ ile akıcı cevap" bölümü.
 - `PACKAGE_TEMPLATE` (isteğe bağlı): Güzellik merkezinde seansı gelen paket hatırlatması şablonunun adı (`docs/meta-sablonlar/seans_hatirlatma.json`). Girilmezse yalnızca 24 saat penceresindeki müşteriye serbest mesaj gider.
 - `REMINDER_TEMPLATE_V2` (isteğe bağlı): Geliyorum / Ertele / İptal hızlı yanıt düğmeli hatırlatma şablonunun adı (taslak: `docs/meta-sablonlar/randevu_hatirlatma_v2.json`). Girilirse pencere dışında `REMINDER_TEMPLATE` yerine bu kullanılır.
+- `PAYTR_MERCHANT_ID`, `PAYTR_MERCHANT_KEY`, `PAYTR_MERCHANT_SALT` (isteğe bağlı, üçü birlikte): Panelden PayTR ile abonelik ödemesi. Biri eksikse ödeme panelde hiç görünmez ("Ödeme sistemi yakında" metni kalır). PayTR Mağaza Paneli → **Destek & Kurulum** → **Bilgi** sayfasında: **Mağaza No** = `PAYTR_MERCHANT_ID`, **Mağaza Parola** = `PAYTR_MERCHANT_KEY`, **Mağaza Gizli Anahtar** = `PAYTR_MERCHANT_SALT` (bu sayfayı yalnızca ana kullanıcı ve teknik kullanıcı görür). Ayrıntı: "Abonelik ödemesi (PayTR)" bölümü.
+- `PAYTR_TEST_MODE` (varsayılan `1`): `1` iken PayTR'ye test işlemi gönderilir, gerçek ücret alınmaz. Canlıya geçerken `0` yapın.
+- `PAYTR_DEBUG` (varsayılan `0`): `1` iken PayTR token isteği hata verirse PayTR'nin hata metni ödeme sayfasında gösterilir (yalnızca kurulum sırasında açın).
+- `GRACE_DAYS` (varsayılan `3`): Ödenen dönem bittikten sonra panel ve botun kaç gün daha açık kalacağı (yalnızca online ya da havale ödemesi yapmış işletmelerde).
+- `PANEL_BASE_URL`: PayTR'nin ödeme sonrası yönlendirdiği adreslerde de kullanılır (`/panel/odeme/sonuc`, `/panel/odeme/hata`).
 
 ## Hatırlatmalar
 
@@ -202,8 +207,26 @@ Müşteri soru-cevap yerine WhatsApp içinde açılan tek bir formdan randevu al
 
 - **Aboneliği iptal et** (Panel → Abonelik): onay sayfasında iptalin geçerli olacağı tarih gösterilir. İptal edilince hizmet ödenen (ya da deneme) döneminin sonuna kadar sürer, otomatik yenileme kapanır (`businesses.cancel_requested_ms`, `cancel_at_ms`, `auto_renew`). Dönem bitince panel görüntüleme moduna geçer, bot müşteriye işletmeyi aramasını söyler, hatırlatmalar beklemeye alınır. Dönem bitmeden "İptali geri al" ile her şey eski haline döner.
 - Dönem sonu: deneme süresindeyse deneme bitişi; yöneticinin işletme sayfasına girdiği "Ödenen dönemin bitişi" (`paid_until_ms`); o da yoksa kayıt tarihine göre aylık/yıllık dönemin sonu.
-- Online ödeme (PayTR) henüz yok. İptal ve geri alma `src/odeme.js` içindeki kancaları çağırır (`cancelRecurring`, `resumeRecurring`); PayTR'nin tekrarlayan ödeme entegrasyonu yapılınca bunlar doldurulacak.
-- **Kayıt onayları:** KVKK Aydınlatma Metni bir onay değil, bilgilendirmedir: formda bağlantı olarak gösterilir. Kullanım Koşulları + Mesafeli Satış Sözleşmesi + Ön Bilgilendirme Formu ayrı ve zorunlu bir kutuyla kabul edilir. Hangi metnin hangi sürümünün ne zaman gösterildiği/kabul edildiği `legal_acceptances` tablosunda saklanır (`src/legal.js`, `VERSIONS`). Ödeme adımı geldiğinde aynı kontrol (`legal.checkAcceptance`, `legal.acceptanceCheckbox`, `recordAcceptances(..., context: "odeme")`) kullanılacak.
+- Kayıtlı kartla otomatik çekim yok (aylık ödeme her ay işletmenin onayıyla yapılır), bu yüzden iptalde PayTR tarafında durdurulacak bir şey yok. İptal ve geri alma `src/odeme.js` içindeki kancaları çağırır (`cancelRecurring`, `resumeRecurring`); ileride tekrarlayan ödeme gelirse bunlar doldurulur. Yeni bir dönem için ödeme yapılırsa bekleyen iptal kalkar.
+- **Kayıt onayları:** KVKK Aydınlatma Metni bir onay değil, bilgilendirmedir: formda bağlantı olarak gösterilir. Kullanım Koşulları + Mesafeli Satış Sözleşmesi + Ön Bilgilendirme Formu ayrı ve zorunlu bir kutuyla kabul edilir. Hangi metnin hangi sürümünün ne zaman gösterildiği/kabul edildiği `legal_acceptances` tablosunda saklanır (`src/legal.js`, `VERSIONS`). Ödeme adımında Mesafeli Satış Sözleşmesi ve Ön Bilgilendirme Formu için ayrı zorunlu kutu vardır; kabul `context: "odeme"` ile aynı tabloya yazılır.
+
+## Abonelik ödemesi (PayTR)
+
+İşletme sahibi aylık paketini panelden öder (Panel → **Abonelik**). PayTR iFrame API kullanılır (https://dev.paytr.com/iframe-api); kart bilgisi PayTR'nin sayfasına girilir, bize hiç gelmez.
+
+- **Fiyatlar:** Başlangıç 399, Profesyonel 899, İşletme 1.899 TL/ay + %20 KDV. Tutar her zaman sunucuda paket tablosundan hesaplanır (`src/odeme.js`, `quote`); formdan yalnızca paket, indirim kodu ve sözleşme onayı alınır. Net, KDV ve toplam ayrı ayrı kuruş olarak `abonelik_odemeleri` tablosunda saklanır.
+- **Akış:** "Ödemeye geç" → sunucu bekleyen kaydı açar ve PayTR'den token ister (`POST https://www.paytr.com/odeme/api/get-token`, 10 sn zaman aşımı) → `/panel/odeme/baslat` sayfasında PayTR iframe'i açılır (yalnızca bu sayfada CSP `frame-src` / `script-src` PayTR'ye izin verir). Ödemeden sonra PayTR kullanıcıyı `/panel/odeme/sonuc` ya da `/panel/odeme/hata` sayfasına yönlendirir; bu sayfalar yalnızca durumu gösterir, sonuç sayfası 60 saniye boyunca durumu sorar.
+- **Bildirim URL:** `POST /odeme/paytr/bildirim` (oturum ve CSRF yok). `hash = base64(HMAC-SHA256(merchant_oid + merchant_salt + status + total_amount, merchant_key))` sabit zamanlı karşılaştırmayla doğrulanır. Yanlış özet ya da bilinmeyen sipariş 400 döner ve kayda yalnızca kısa bir kod yazılır. Doğru bildirimlere (tekrar gelenler dahil) düz metin `OK` döner. Aynı sipariş numarası ikinci kez işlenmez (UNIQUE + aynı işlemde durum kontrolü). Abonelik yalnızca bu bildirimle değişir.
+- **Dönem:** Başarılı ödemede dönem bitişi `max(şimdi, ödenen dönem bitişi, deneme bitişi) + 1 ay` olur (İstanbul saatiyle aynı gün; 31 Ocak + 1 ay = 28/29 Şubat), paket ayarlanır, deneme işletmesi aktif olur, bekleyen iptal kalkar. Yöneticinin verdiği askı ya da iptal kararı ödemeyle değişmez (bu işletmeler online ödeme formu görmez).
+- **Ek süre:** İlk ödemeyle işletmede ödeme takibi açılır (`businesses.odeme_takibi = 1`). Ödenen dönem bitince `GRACE_DAYS` gün (varsayılan 3) uyarıyla açık kalır, sonra panel görüntüleme moduna geçer ve bot yeni randevu almaz. Ödeme takibi açık olmayan eski işletmeler bugünkü gibi devam eder.
+- **Uyarılar:** Denemenin bitmesine bir gün kala ve son gün, ödenen dönemin bitmesine 3 gün kala ve ek sürede panelin üstünde "Paketi seç ve öde" düğmeli uyarı çıkar. Deneme ya da ödeme süresi bitse de Abonelik sayfası açıktır ve ödeme yapılabilir.
+- **Plan değişikliği:** Seçilen paket ödemeyle birlikte hemen geçerli olur; kısmi dönem farkı hesaplanmaz.
+- **İndirim kodları:** Yönetim → **İndirim kodları**. Kod, yüzde (1–100) ya da sabit TL, kaç ödeme boyunca geçerli (1 = yalnızca ilk ödeme, N ay ya da süresiz), toplam kullanım limiti (kaç işletme), son kullanma tarihi ve işletme başına bir kez. Kod büyük/küçük harf, boşluk ve Türkçe İ/ı farkı gözetmeden eşleşir. İşletme Abonelik sayfasında kodu "Uygula" ile dener, üstü çizili fiyat ve yeni toplam görünür. Kod ilk başarılı ödemede işletmeye bağlanır ve sonraki aylarda kendiliğinden uygulanır; kod ve indirim her ödeme kaydında saklanır. Kullanım limiti, bekleyen ödemeler de sayılarak ödeme kaydıyla aynı veritabanı işleminde kontrol edilir (yarım kalan ödemenin ayırdığı hak 40 dakika sonra serbest kalır). Repoda hiçbir kod yazılı değildir; kodlar yalnızca yönetim panelinden oluşturulur.
+- **Yönetici ödemeleri:** Yönetim → **Ödemeler**: tüm işletmelerin ödemeleri, duruma göre süzme, bu ayın net / KDV / toplamı (test modundaki ödemeler hariç). **Ödeme kaydet (havale)** dönemi aynı şekilde uzatır ve yöntem "Havale / EFT" olarak kaydedilir.
+- **Fatura:** E-arşiv fatura bu sürümde yok; fatura şimdilik elle kesilir. Ödemeler listesinde muhasebe için tarih, işletme, net, KDV, toplam ve sipariş numarası var.
+- **Muhasebe kaydı:** `abonelik_odemeleri` işletme silinse de kalır (sütun `isletme_id`, işletme adı kayıtta).
+- **KVKK:** Kart bilgisi bize gelmez. Kayıtlara e-posta, ad, telefon, adres, token ya da özet yazılmaz; yalnızca işletme numarası ve kısa durum kodları yazılır.
+- **PayTR panelinde:** Destek & Kurulum → Ayarlar → **Bildirim URL Ayarı**: `https://api.dijitalsekreterim.com.tr/odeme/paytr/bildirim`.
 
 ## İşletmeyi silme (yalnızca yönetici)
 
@@ -246,6 +269,10 @@ Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya
 - `src/interactive.js`: düğme ve liste mesajları (Meta sınırları, sayfalama, düz metin yedeği)
 - `src/reminders.js`: randevu hatırlatmaları
 - `src/staff.js`: personel, personel ayarları ve çalışma saatleri
+- `src/paytr.js`: PayTR iFrame API istemcisi (token, sepet, bildirim özeti)
+- `src/odeme.js`: abonelik ödemeleri (tutar, dönem uzatma, bildirim, havale)
+- `src/indirim.js`: indirim kodları
+- `src/panel/odeme-page.js`, `src/panel/odeme-admin.js`: ödeme sayfaları ve yönetici ödemeleri / indirim kodları
 - `src/panel/`: işletme sahibi paneli (`router.js` sayfalar, `auth.js` güvenlik, `views.js` HTML, `db.js` panel tabloları)
 - `test/`: testler
 

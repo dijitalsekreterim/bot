@@ -9,6 +9,7 @@
 //    - business_id sütunu olan tüm tablolar
 //    - en son randevular, personel, hizmetler, panel kullanıcıları ve işletmenin kendisi
 //    processed_messages (Meta mesaj kimlikleri, işletmeyle bağı yok) ve panel_setup_tokens (kişisel veri yok) kapsam dışıdır.
+//    abonelik_odemeleri (isletme_id sütunu) bilerek silinmez: muhasebe kaydıdır (vergi mevzuatı gereği saklanır).
 const backup = require("./backup");
 
 const SAFE = /^[a-z_][a-z0-9_]*$/i;

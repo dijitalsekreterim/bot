@@ -59,6 +59,8 @@ function migrate(db) {
       db.prepare("UPDATE panel_users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM panel_users)").run();
     }
   }
+  require("./odeme").migrate(db); // abonelik ödemeleri (PayTR / havale)
+  require("./indirim").migrate(db); // indirim kodları
   db.exec(`
     CREATE TABLE IF NOT EXISTS panel_tokens (
       token_hash TEXT PRIMARY KEY,          -- bağlantının sha256 özeti (düz hali saklanmaz)
@@ -72,8 +74,10 @@ function migrate(db) {
   `);
 }
 
-// ---- Erişim (deneme / askı / iptal)
-// { ok, reason: null | 'deneme_bitti' | 'askida' | 'iptal', trialMsLeft }
+// ---- Erişim (deneme / askı / iptal / ödeme gecikti)
+// { ok, reason: null | 'deneme_bitti' | 'askida' | 'iptal' | 'odeme_gecikti', trialMsLeft, paidMsLeft, graceMsLeft }
+// Ödeme takibi (odeme_takibi = 1, ilk PayTR ya da havale ödemesiyle açılır) olan işletmede ödenen dönem bitince
+// GRACE_DAYS gün (varsayılan 3) ek süre verilir, sonra erişim durur. Takibi olmayan eski işletmeler aynen devam eder.
 function businessAccess(business, nowMs) {
   const status = business && business.status ? business.status : "aktif";
   if (status === "askida" || status === "iptal") return { ok: false, reason: status, status };
@@ -83,6 +87,13 @@ function businessAccess(business, nowMs) {
     const left = Number(business.trial_ends_ms) - nowMs;
     if (left <= 0) return { ok: false, reason: "deneme_bitti", status };
     return { ok: true, reason: null, status, trialMsLeft: left };
+  }
+  if (status === "aktif" && Number(business.odeme_takibi) === 1 && business.paid_until_ms != null) {
+    const left = Number(business.paid_until_ms) - nowMs;
+    if (left > 0) return { ok: true, reason: null, status, paidMsLeft: left };
+    const grace = left + require("./odeme").graceDays() * DAY_MS;
+    if (grace <= 0) return { ok: false, reason: "odeme_gecikti", status };
+    return { ok: true, reason: null, status, graceMsLeft: grace };
   }
   return { ok: true, reason: null, status };
 }

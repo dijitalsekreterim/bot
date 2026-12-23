@@ -17,7 +17,7 @@ const VERSIONS = {
   aydinlatma: "2026-12-21",
   kullanim_kosullari: "2026-12-21",
   mesafeli_satis: "2026-12-21",
-  on_bilgilendirme: "2026-12-21",
+  on_bilgilendirme: "2026-12-23", // kurucu indirimi cümlesi çıkarıldı (site PR'ı "indirim-kodu-metni")
 };
 const ACCEPT_KINDS = ["kullanim_kosullari", "mesafeli_satis", "on_bilgilendirme"];
 const FIELD = "sozlesmeler";
@@ -42,11 +42,13 @@ function migrate(db) {
 // Form gövdesinde zorunlu kutu işaretli mi; değilse hata metni
 const checkAcceptance = (body) => (body && body[FIELD] === "1" ? null : REQUIRED_MSG);
 
-// Kayıt ya da ödeme anında: Aydınlatma bilgilendirmesi + üç metnin kabulü
-function recordAcceptances(db, { businessId, userId, context, nowMs }) {
+// Kayıt anında: Aydınlatma bilgilendirmesi + üç metnin kabulü. Ödeme adımında (src/panel/odeme-page.js) yalnızca
+// gösterilen iki metin kaydedilir: kinds = PAYMENT_KINDS, inform = false.
+const PAYMENT_KINDS = ["mesafeli_satis", "on_bilgilendirme"];
+function recordAcceptances(db, { businessId, userId, context, nowMs, kinds = ACCEPT_KINDS, inform = true }) {
   const ins = db.prepare("INSERT INTO legal_acceptances (business_id, user_id, kind, version, action, context, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?)");
-  ins.run(businessId, userId, "aydinlatma", VERSIONS.aydinlatma, "bilgilendirme", context, nowMs);
-  for (const k of ACCEPT_KINDS) ins.run(businessId, userId, k, VERSIONS[k], "kabul", context, nowMs);
+  if (inform) ins.run(businessId, userId, "aydinlatma", VERSIONS.aydinlatma, "bilgilendirme", context, nowMs);
+  for (const k of kinds) ins.run(businessId, userId, k, VERSIONS[k], "kabul", context, nowMs);
 }
 
 // Form parçaları (kayıt formunda ve ileride ödeme adımında aynısı)
@@ -55,4 +57,4 @@ const informNotice = () =>
 const acceptanceCheckbox = (checked = false) =>
   html`<label class="check"><input type="checkbox" name="${FIELD}" value="1"${checked ? html` checked` : ""} required> <span><a href="${URLS.kullanim_kosullari}" target="_blank" rel="noopener">Kullanım Koşulları</a>'nı, <a href="${URLS.mesafeli_satis}" target="_blank" rel="noopener">Mesafeli Satış Sözleşmesi</a>'ni ve <a href="${URLS.on_bilgilendirme}" target="_blank" rel="noopener">Ön Bilgilendirme Formu</a>'nu okudum, kabul ediyorum.</span></label>`;
 
-module.exports = { migrate, checkAcceptance, recordAcceptances, informNotice, acceptanceCheckbox, VERSIONS, URLS, ACCEPT_KINDS, FIELD, REQUIRED_MSG };
+module.exports = { migrate, checkAcceptance, recordAcceptances, PAYMENT_KINDS, informNotice, acceptanceCheckbox, VERSIONS, URLS, ACCEPT_KINDS, FIELD, REQUIRED_MSG };

@@ -227,8 +227,11 @@ test("tablo keşfi: business_id, user_id ya da appointment_id sütunu olan yeni 
   const uk = pdb.createUser(db, { email: "k@ornek.com", passwordHash: "x", businessId: K, nowMs: NOW });
   db.prepare("INSERT INTO gelecek_tablo VALUES (?, 'a'), (?, 'b')").run(B, K);
   db.prepare("INSERT INTO kullanici_tablo VALUES (?, 'a'), (?, 'b')").run(ub, uk);
+  // Abonelik ödemesi muhasebe kaydıdır: işletme silinse de kalır (isletme_id + işletme adı)
+  require("../src/odeme").recordManual(db, { businessId: B, plan: "baslangic", months: 1, note: "", userId: ub, nowMs: NOW });
   const r = sil.deleteBusiness(db, B, { dbPath: path.join(dir, "bot.db"), nowMs: NOW });
   assert.equal(r.ok, true);
+  assert.deepEqual(db.prepare("SELECT isletme_id, isletme_adi, status FROM abonelik_odemeleri").all().map((x) => ({ ...x })), [{ isletme_id: B, isletme_adi: "B", status: "odendi" }]);
   assert.deepEqual(db.prepare("SELECT business_id FROM gelecek_tablo").all().map((x) => x.business_id), [K]);
   assert.deepEqual(db.prepare("SELECT user_id FROM kullanici_tablo").all().map((x) => x.user_id), [uk]);
   db.close();

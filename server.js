@@ -116,6 +116,8 @@ async function processWebhook(payload) {
 const server = http.createServer((req, res) => {
   const url = requestUrl(req.url);
   if (!url) return send(res, 400, "Bad request"); // geçersiz adres süreci düşürmesin
+  // PayTR Bildirim URL: oturumsuz, özet doğrulamalı (PAYTR_* girilmediyse 404)
+  if (url.pathname === "/odeme/paytr/bildirim") return panel.paytrCallback(req, res);
   if (isPanelPath(url.pathname)) {
     return panel.handle(req, res).catch((e) => {
       log("Panel hatası:", e.stack || e.message);
