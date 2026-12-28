@@ -403,3 +403,35 @@ test("yıllık ödeme panelden: fiyatlar sayfada, PayTR'ye 10 aylık tutar gider
     await e.close();
   }
 });
+
+test("telefonu ya da adresi kayıtlı olmayan hesapta ödeme formu bunları ister; PayTR'ye boş ya da '-' gitmez", async () => {
+  const e = await start();
+  try {
+    assert.doesNotMatch((await e.owner.get("/panel/abonelik")).text, /name="telefon"|name="adres"/, "kayıtlıysa tekrar sorulmaz");
+    e.db.prepare("UPDATE panel_users SET phone = NULL WHERE email = 'sahip@ornek.com'").run();
+    e.db.prepare("UPDATE businesses SET address = 'yok' WHERE id = ?").run(e.B); // kullanılamayacak kadar kısa
+    const t = (await e.owner.get("/panel/abonelik")).text;
+    assert.match(t, /name="telefon"/);
+    assert.match(t, /name="adres"/);
+    for (const [form, msg] of [
+      [{}, /Cep telefonunuzu girin/],
+      [{ telefon: "123", adres: "Örnek Mah. 1, Kütahya" }, /Telefon numarası geçersiz/],
+      [{ telefon: "0555 000 00 01", adres: "x" }, /Adresinizi yazın/],
+    ]) {
+      const r = await pay(e, form);
+      assert.equal(r.status, 400);
+      assert.match(r.text, msg);
+    }
+    assert.equal(e.tokenCalls.length, 0);
+    assert.equal(e.pays().length, 0, "eksik bilgiyle sipariş açılmaz");
+    assert.equal((await pay(e, { telefon: "0555 000 00 01", adres: "Örnek Mah. 1, Kütahya" })).status, 200);
+    const f = e.tokenCalls[0].form;
+    assert.deepEqual([f.user_phone, f.user_address], ["905550000001", "Örnek Mah. 1, Kütahya"]);
+    assert.equal(e.db.prepare("SELECT phone FROM panel_users WHERE email = 'sahip@ornek.com'").get().phone, "905550000001", "telefon bir kez sorulur");
+    assert.equal(e.db.prepare("SELECT phone FROM panel_users WHERE email = 'diger@ornek.com'").get().phone, "905550000000", "başka hesap değişmez");
+    assert.equal(e.row().address, "yok", "botun müşteriye söylediği adres değişmez");
+    assert.doesNotMatch(e.logs.join("\n"), /5550000001|Örnek Mah/);
+  } finally {
+    await e.close();
+  }
+});

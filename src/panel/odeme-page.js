@@ -60,8 +60,17 @@ const STATIC_JS = `// Ödeme sayfası: PayTR iframe boyutlandırma ve sonuç say
 })();
 `;
 
-function createOdemePage({ db, cfg, fetch, base, log = () => {}, now = Date.now }) {
+function createOdemePage({ db, cfg, fetch, base, log = () => {}, now = Date.now, normalizePhone }) {
   const enabled = !!cfg;
+
+  // PayTR telefon (en az 10 rakam) ve adres ister. Hesapta yoksa ödeme formunda sorulur: telefon hesaba kaydedilir,
+  // adres yalnızca bu ödemede kullanılır (businesses.address botun müşteriye söylediği adrestir, buradan değişmez).
+  const payer = (userId) => db.prepare("SELECT email, name, phone FROM panel_users WHERE id = ?").get(userId) || {};
+  const savedPhone = (user) => normalizePhone(user.phone).phone || null;
+  const savedAddress = (b) => {
+    const a = String(b.address || "").trim();
+    return a.length >= 5 ? a : "";
+  };
 
   // ---- Üst uyarı (ödeme açıkken yonetim-views.banner yerine)
   function banner(access, b, nowMs) {
@@ -89,7 +98,7 @@ function createOdemePage({ db, cfg, fetch, base, log = () => {}, now = Date.now 
   }
 
   // ---- Abonelik sayfasındaki ödeme bölümü
-  function section(ctx, { nowMs, codeText = "", codeError = null, formError = null }) {
+  function section(ctx, { nowMs, codeText = "", codeError = null, formError = null, contact = {} }) {
     const b = ctx.business;
     const history = odeme.listForBusiness(db, b.id);
     const histHtml = html`<h2>Ödeme geçmişi</h2>${
@@ -127,6 +136,8 @@ ${discLine}${formError ? html`<div class="flash err">${formError}</div>` : ""}
 <div class="card"><b>Ödeme dönemi</b>
 <label class="check"><input type="radio" name="donem" value="aylik" checked required> <span>Aylık</span></label>
 <label class="check"><input type="radio" name="donem" value="yillik"> <span>Yıllık: 12 ay kullanım, 10 aylık ücret (2 ay bedava). İndirim kodları yalnızca aylık ödemede geçerlidir.</span></label></div>
+${savedPhone(payer(ctx.userId)) ? "" : html`<label for="telefon">Cep telefonunuz</label><input id="telefon" type="tel" name="telefon" value="${contact.phone || ""}" maxlength="20" autocomplete="tel" placeholder="05xx xxx xx xx" required>`}
+${savedAddress(b) ? "" : html`<label for="adres">Adresiniz (ödeme kaydı için)</label><input id="adres" type="text" name="adres" value="${contact.address || ""}" maxlength="200" autocomplete="street-address" placeholder="Mahalle, cadde, no, ilçe/il" required>`}
 <label class="check" style="align-items:flex-start"><input type="checkbox" name="onay" value="1" required> <span><a href="${CONTRACT_URL}" target="_blank" rel="noopener">Mesafeli Satış Sözleşmesi</a> ve <a href="${PREINFO_URL}" target="_blank" rel="noopener">Ön Bilgilendirme Formu</a>'nu okudum, onaylıyorum.</span></label>
 <button class="btn block accent" type="submit">Ödemeye geç</button>
 <p class="muted">Her dönemin ödemesi sizin onayınızla yapılır; kartınız kaydedilmez, otomatik çekim yapılmaz. Paket değişikliği ödemeyle birlikte hemen geçerli olur; kalan günler için fark (kısmi iade ya da ek ücret) hesaplanmaz.${cfg.testMode === "1" ? " Ödeme sistemi şu an test modunda; gerçek ücret alınmaz." : ""}</p>
@@ -164,6 +175,18 @@ ${discLine}${formError ? html`<div class="flash err">${formError}</div>` : ""}
       if (!Object.hasOwn(PERIOD_MONTHS, donem)) return r.send(400, subscriptionPage(ctx, { access, nowMs: t, codeText, formError: "Lütfen bir ödeme dönemi seçin." }));
       const months = PERIOD_MONTHS[donem];
       if (body.onay !== "1") return r.send(400, subscriptionPage(ctx, { access, nowMs: t, codeText, formError: "Devam etmek için Mesafeli Satış Sözleşmesi ve Ön Bilgilendirme Formu'nu onaylayın." }));
+      const user = payer(session.user_id);
+      const contact = { phone: String(body.telefon || "").trim().slice(0, 20), address: String(body.adres || "").replace(/\s+/g, " ").trim().slice(0, 200) };
+      const badContact = (formError) => r.send(400, subscriptionPage(ctx, { access, nowMs: t, codeText, formError, contact }));
+      let phone = savedPhone(user);
+      if (!phone) {
+        const ph = normalizePhone(contact.phone);
+        if (ph.error || !ph.phone) return badContact(ph.error || "Cep telefonunuzu girin.");
+        phone = ph.phone;
+      }
+      const address = savedAddress(b) || contact.address;
+      if (address.length < 5) return badContact("Adresinizi yazın (mahalle, cadde, no, ilçe/il).");
+      if (phone !== user.phone) db.prepare("UPDATE panel_users SET phone = ? WHERE id = ?").run(phone, session.user_id);
       const oid = paytr.newOid(b.id, t);
       const p = odeme.createPending(db, { businessId: b.id, plan, codeText, oid, testMode: cfg.testMode === "1", nowMs: t, months });
       if (p.error) return r.send(400, subscriptionPage(ctx, { access, nowMs: t, codeText, codeError: p.error }));
@@ -173,7 +196,6 @@ ${discLine}${formError ? html`<div class="flash err">${formError}</div>` : ""}
         log(`Abonelik ödemesi (indirimle ücretsiz): işletme #${b.id}`);
         return r.redirect("/panel/abonelik?m=odeme_tamam");
       }
-      const user = db.prepare("SELECT email, name, phone FROM panel_users WHERE id = ?").get(session.user_id) || {};
       const ip = String(auth.clientIp(req)).replace(/^::ffff:/i, "");
       const res = await paytr.requestToken(
         {
@@ -183,8 +205,8 @@ ${discLine}${formError ? html`<div class="flash err">${formError}</div>` : ""}
           amountKurus: p.total_kurus,
           items: [[`${yon.PLANS[plan]} paket (${periodLabel(months)})`, p.total_kurus, 1]],
           userName: String(user.name || b.name || "").slice(0, 60),
-          userAddress: String(b.address || "Türkiye").slice(0, 400),
-          userPhone: String(user.phone || "").slice(0, 20) || "-",
+          userAddress: address.slice(0, 400),
+          userPhone: phone,
           okUrl: `${base}/panel/odeme/sonuc?s=${oid}`,
           failUrl: `${base}/panel/odeme/hata?s=${oid}`,
         },
