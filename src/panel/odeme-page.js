@@ -17,9 +17,12 @@ const PREINFO_URL = legal.URLS.on_bilgilendirme;
 const MAX_CALLBACK_BODY = 16 * 1024;
 const OID_RE = /^[A-Za-z0-9]{1,64}$/;
 
-// Ödeme sayfası: yalnızca burada PayTR'nin iframe'i ve boyutlandırma betiğine izin verilir
+// Ödeme sayfası: yalnızca burada PayTR'nin iframe'i ve boyutlandırma betiğine izin verilir. frame-src https: olmalı:
+// gerçek ödemede iframe 3D Secure için kartın bankasının sayfasına gider ve alan adı her bankada farklıdır
+// (yalnızca paytr.com'a izin verilince banka sayfası engelleniyordu; test modunda 3D olmadığı için görünmez).
+// Betikler yine yalnızca kendi sitemizden ve PayTR'den yüklenir.
 const PAY_CSP =
-  "default-src 'self'; script-src 'self' https://www.paytr.com; frame-src https://www.paytr.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+  "default-src 'self'; script-src 'self' https://www.paytr.com; frame-src 'self' https:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
 // Sonuç sayfaları PayTR iframe'inin içinde açılabilir (aynı kökenli üst sayfa)
 const RESULT_CSP =
   "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'self'; base-uri 'none'; object-src 'none'";

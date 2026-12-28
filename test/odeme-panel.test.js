@@ -138,7 +138,9 @@ test("ödeme başlat: onay zorunlu; tutar sunucuda hesaplanır, tarayıcıdan ge
     assert.match(r.text, /src="https:\/\/www\.paytr\.com\/odeme\/guvenli\/tok1"/);
     assert.match(r.text, /iframeResizer\.min\.js/);
     const csp = r.headers.get("content-security-policy");
-    assert.match(csp, /frame-src https:\/\/www\.paytr\.com/);
+    // 3D Secure'da iframe, kartın bankasının sayfasına gider: alan adı bankaya göre değişir
+    assert.match(csp, /frame-src 'self' https:;/);
+    assert.match(csp, /frame-ancestors 'none'/);
     assert.match(csp, /script-src 'self' https:\/\/www\.paytr\.com/);
     const p = e.pays()[0];
     assert.deepEqual([p.status, p.total_kurus, p.net_kurus, p.kdv_kurus, p.merchant_oid], ["bekliyor", 47880, 39900, 7980, f.merchant_oid]);
