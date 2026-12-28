@@ -251,3 +251,40 @@ test("veritabanı geçişi tekrar çalıştırılabilir ve var olan işletmeleri
   const after = e.row(e.C);
   assert.deepEqual({ ...after }, { ...before });
 });
+
+test("yıllık ödeme: 10 aylık ücret, 12 ay süre; dönem yıllık olarak işaretlenir", () => {
+  const e = setup();
+  const totals = { baslangic: [399000, 79800, 478800], profesyonel: [899000, 179800, 1078800], isletme: [1899000, 379800, 2278800] };
+  for (const [plan, want] of Object.entries(totals)) {
+    const q = odeme.quote(e.db, e.A, plan, "", NOW, 12);
+    assert.deepEqual([q.netKurus, q.kdvKurus, q.totalKurus], want, plan);
+  }
+  const p = odeme.createPending(e.db, { businessId: e.A, plan: "baslangic", codeText: "", oid: "DSY1", testMode: 1, nowMs: NOW, months: 12 });
+  assert.deepEqual([p.months, p.total_kurus], [12, 478800]);
+  assert.equal(odeme.applyResult(e.db, { oid: "DSY1", status: "success", totalAmount: "47880" }, NOW).status, "inceleme", "aylık tutarla yıllık süre verilmez");
+  odeme.createPending(e.db, { businessId: e.A, plan: "baslangic", codeText: "", oid: "DSY2", testMode: 1, nowMs: NOW, months: 12 });
+  odeme.applyResult(e.db, { oid: "DSY2", status: "success", totalAmount: "478800" }, NOW);
+  assert.deepEqual([e.row(e.A).paid_until_ms, e.row(e.A).billing_period], [localToMs(2027, 12, 24, "10:00"), "yillik"]);
+  // Sonraki aylık ödeme dönemi yeniden aylığa çevirir ve bitişin üstüne ekler
+  odeme.createPending(e.db, { businessId: e.A, plan: "baslangic", codeText: "", oid: "DSY3", testMode: 1, nowMs: NOW });
+  odeme.applyResult(e.db, { oid: "DSY3", status: "success", totalAmount: "47880" }, NOW);
+  assert.deepEqual([e.row(e.A).paid_until_ms, e.row(e.A).billing_period], [localToMs(2028, 1, 24, "10:00"), "aylik"]);
+  for (const m of [0, 2, 24, "12"]) assert.ok(odeme.quote(e.db, e.A, "baslangic", "", NOW, m).error, String(m));
+});
+
+test("yıllık ödemede indirim kodu uygulanmaz ve hakkı harcanmaz", () => {
+  const e = setup();
+  const id = code(e.db, { code: "BEDAVA", value: 100, months: 1 });
+  const p = odeme.createPending(e.db, { businessId: e.A, plan: "baslangic", codeText: "BEDAVA", oid: "DSY4", testMode: 1, nowMs: NOW, months: 12 });
+  assert.deepEqual([p.status, p.total_kurus, p.discount_code_id], ["bekliyor", 478800, null]);
+  odeme.applyResult(e.db, { oid: "DSY4", status: "success", totalAmount: "478800" }, NOW);
+  assert.equal(indirim.get(e.db, id).used_count, 0);
+});
+
+test("havale: 12 ay seçilirse yıllık fiyat (10 aylık ücret), 11 ay seçilirse aylık fiyat", () => {
+  const e = setup();
+  const m = (months, businessId) => odeme.recordManual(e.db, { businessId, plan: "baslangic", months, nowMs: NOW });
+  assert.equal(m(12, e.B).total_kurus, 478800);
+  assert.equal(e.row(e.B).billing_period, "yillik");
+  assert.equal(m(11, e.C).total_kurus, 11 * 47880);
+});

@@ -15,9 +15,10 @@ const URLS = {
 };
 const VERSIONS = {
   aydinlatma: "2026-12-21",
-  kullanim_kosullari: "2026-12-21",
-  mesafeli_satis: "2026-12-21",
-  on_bilgilendirme: "2026-12-23", // kurucu indirimi cümlesi çıkarıldı (site PR'ı "indirim-kodu-metni")
+  // 28 Aralık: "aynı karttan otomatik yenilenir" yerine her dönem elle ödeme (site PR'ı "odeme-elle-yenileme")
+  kullanim_kosullari: "2026-12-28",
+  mesafeli_satis: "2026-12-28",
+  on_bilgilendirme: "2026-12-28",
 };
 const ACCEPT_KINDS = ["kullanim_kosullari", "mesafeli_satis", "on_bilgilendirme"];
 const FIELD = "sozlesmeler";

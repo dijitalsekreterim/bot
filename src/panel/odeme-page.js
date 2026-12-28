@@ -1,6 +1,6 @@
-// İşletme sahibinin panelinden PayTR ile aylık abonelik ödemesi ve PayTR bildirim uç noktası.
+// İşletme sahibinin panelinden PayTR ile aylık ya da yıllık abonelik ödemesi ve PayTR bildirim uç noktası.
 // - Özellik PAYTR_MERCHANT_ID / KEY / SALT girilmediyse tamamen gizlidir (sayfalar 404, eski "yakında" metni).
-// - Tutar sunucuda paket tablosundan hesaplanır; formdan yalnızca paket, indirim kodu ve sözleşme onayı alınır.
+// - Tutar sunucuda paket tablosundan hesaplanır; formdan yalnızca paket, ödeme dönemi, indirim kodu ve sözleşme onayı alınır.
 // - Abonelik yalnızca doğrulanmış bildirimle değişir; sonuç sayfaları sadece durumu gösterir.
 // - Kayıtlara e-posta, ad, telefon, adres, token ya da özet yazılmaz; yalnızca kısa bir kod ve işletme numarası.
 const { html, raw, layout, csrfField } = require("./views");
@@ -31,6 +31,8 @@ function money(kurus) {
   return `${n < 0 ? "-" : ""}${lira},${String(Math.abs(n) % 100).padStart(2, "0")}`;
 }
 const fmtDT = (ms) => (ms == null ? "—" : `${fmtDate(ms)} ${fmtTime(ms)}`);
+const PERIOD_MONTHS = { aylik: 1, yillik: odeme.YEARLY_MONTHS };
+const periodLabel = (months) => (months === odeme.YEARLY_MONTHS ? "1 yıl" : `${months} ay`);
 const canPay = (b) => b.status !== "askida" && b.status !== "iptal";
 
 const STATIC_JS = `// Ödeme sayfası: PayTR iframe boyutlandırma ve sonuç sayfasında ödeme durumunu bekleme (en fazla 60 sn)
@@ -107,6 +109,7 @@ function createOdemePage({ db, cfg, fetch, base, log = () => {}, now = Date.now 
     const discLine = disc
       ? html`<div class="flash ok">${disc.code} indirimi uygulanıyor: ${disc.kind === "yuzde" ? `%${disc.value}` : `${money(disc.value)} TL`}${disc.source === "yeni" ? (disc.months == null ? " (süresiz)" : disc.months === 1 ? " (yalnızca bu ödemede)" : ` (${disc.months} ödeme boyunca)`) : disc.monthsLeft == null ? " (süresiz)" : ` (kalan ${disc.monthsLeft} ödeme)`}</div>`
       : "";
+    const yearly = (k) => odeme.quote(db, b.id, k, "", nowMs, odeme.YEARLY_MONTHS);
     const current = Object.hasOwn(yon.PLANS, b.plan) ? b.plan : "baslangic";
     const usedCode = disc && disc.source === "yeni" ? disc.code : "";
     return html`<h2>Paketi seç ve öde</h2>
@@ -118,11 +121,15 @@ ${discLine}${formError ? html`<div class="flash err">${formError}</div>` : ""}
 <div class="plans">${quotes.map(
       ([k, q]) => html`<label class="card" style="cursor:pointer"><input type="radio" name="paket" value="${k}"${raw(k === current ? " checked" : "")} required> <b>${yon.PLANS[k]}</b>
 <div style="font-size:20px;font-weight:800;color:#0E7490">${q.discountKurus ? html`<s>${money(q.listKurus)} TL</s> ` : ""}${money(q.netKurus)} TL<span class="muted">/ay</span></div>
-<div class="muted">+ KDV (%${odeme.KDV_RATE}) ${money(q.kdvKurus)} TL</div><div><b>Toplam ${money(q.totalKurus)} TL</b></div></label>`
+<div class="muted">+ KDV (%${odeme.KDV_RATE}) ${money(q.kdvKurus)} TL</div><div><b>Toplam ${money(q.totalKurus)} TL</b></div>
+<div class="muted" style="margin-top:6px">Yıllık ödemede KDV dahil <b>${money(yearly(k).totalKurus)} TL</b> (2 ay bedava)</div></label>`
     )}</div>
+<div class="card"><b>Ödeme dönemi</b>
+<label class="check"><input type="radio" name="donem" value="aylik" checked required> <span>Aylık</span></label>
+<label class="check"><input type="radio" name="donem" value="yillik"> <span>Yıllık: 12 ay kullanım, 10 aylık ücret (2 ay bedava). İndirim kodları yalnızca aylık ödemede geçerlidir.</span></label></div>
 <label class="check" style="align-items:flex-start"><input type="checkbox" name="onay" value="1" required> <span><a href="${CONTRACT_URL}" target="_blank" rel="noopener">Mesafeli Satış Sözleşmesi</a> ve <a href="${PREINFO_URL}" target="_blank" rel="noopener">Ön Bilgilendirme Formu</a>'nu okudum, onaylıyorum.</span></label>
 <button class="btn block accent" type="submit">Ödemeye geç</button>
-<p class="muted">Ödeme aylıktır ve her ay sizin onayınızla yapılır; kartınız kaydedilmez, otomatik çekim yapılmaz. Paket değişikliği ödemeyle birlikte hemen geçerli olur; kalan günler için fark (kısmi iade ya da ek ücret) hesaplanmaz.${cfg.testMode === "1" ? " Ödeme sistemi şu an test modunda; gerçek ücret alınmaz." : ""}</p>
+<p class="muted">Her dönemin ödemesi sizin onayınızla yapılır; kartınız kaydedilmez, otomatik çekim yapılmaz. Paket değişikliği ödemeyle birlikte hemen geçerli olur; kalan günler için fark (kısmi iade ya da ek ücret) hesaplanmaz.${cfg.testMode === "1" ? " Ödeme sistemi şu an test modunda; gerçek ücret alınmaz." : ""}</p>
 </form>${histHtml}`;
   }
 
@@ -153,9 +160,12 @@ ${discLine}${formError ? html`<div class="flash err">${formError}</div>` : ""}
       const plan = String(body.paket || "");
       const codeText = String(body.kod || "").trim().slice(0, 40);
       if (!Object.hasOwn(yon.PLANS, plan)) return r.send(400, subscriptionPage(ctx, { access, nowMs: t, codeText, formError: "Lütfen bir paket seçin." }));
+      const donem = String(body.donem || "aylik");
+      if (!Object.hasOwn(PERIOD_MONTHS, donem)) return r.send(400, subscriptionPage(ctx, { access, nowMs: t, codeText, formError: "Lütfen bir ödeme dönemi seçin." }));
+      const months = PERIOD_MONTHS[donem];
       if (body.onay !== "1") return r.send(400, subscriptionPage(ctx, { access, nowMs: t, codeText, formError: "Devam etmek için Mesafeli Satış Sözleşmesi ve Ön Bilgilendirme Formu'nu onaylayın." }));
       const oid = paytr.newOid(b.id, t);
-      const p = odeme.createPending(db, { businessId: b.id, plan, codeText, oid, testMode: cfg.testMode === "1", nowMs: t });
+      const p = odeme.createPending(db, { businessId: b.id, plan, codeText, oid, testMode: cfg.testMode === "1", nowMs: t, months });
       if (p.error) return r.send(400, subscriptionPage(ctx, { access, nowMs: t, codeText, codeError: p.error }));
       // Sözleşme onayı: hangi sürümün ne zaman kabul edildiği (legal_acceptances, context "odeme")
       legal.recordAcceptances(db, { businessId: b.id, userId: session.user_id, context: "odeme", nowMs: t, kinds: legal.PAYMENT_KINDS, inform: false });
@@ -171,7 +181,7 @@ ${discLine}${formError ? html`<div class="flash err">${formError}</div>` : ""}
           merchantOid: oid,
           email: user.email || session.email || "",
           amountKurus: p.total_kurus,
-          items: [[`${yon.PLANS[plan]} paket (1 ay)`, p.total_kurus, 1]],
+          items: [[`${yon.PLANS[plan]} paket (${periodLabel(months)})`, p.total_kurus, 1]],
           userName: String(user.name || b.name || "").slice(0, 60),
           userAddress: String(b.address || "Türkiye").slice(0, 400),
           userPhone: String(user.phone || "").slice(0, 20) || "-",
@@ -191,7 +201,7 @@ ${discLine}${formError ? html`<div class="flash err">${formError}</div>` : ""}
       const page = layout(
         { ...ctx, active: "abonelik" },
         "Ödeme",
-        html`<h1>Ödeme</h1><div class="card"><p><b>${yon.PLANS[plan]}</b> paket, 1 ay · Toplam <b>${money(p.total_kurus)} TL</b> (KDV dahil)${p.discount_code ? html` · ${p.discount_code} indirimi` : ""}</p>
+        html`<h1>Ödeme</h1><div class="card"><p><b>${yon.PLANS[plan]}</b> paket, ${periodLabel(months)} · Toplam <b>${money(p.total_kurus)} TL</b> (KDV dahil)${p.discount_code ? html` · ${p.discount_code} indirimi` : ""}</p>
 <p class="muted">Kart bilgileriniz PayTR'nin güvenli sayfasına girilir; Dijital Sekreterim kart bilgisi görmez ve saklamaz. Sipariş no: <code>${oid}</code></p></div>
 <script src="${paytr.RESIZER_URL}"></script>
 <iframe src="${paytr.iframeUrl(res.token)}" id="paytriframe" frameborder="0" scrolling="no" style="width:100%;min-height:600px;border:0" title="PayTR güvenli ödeme"></iframe>
