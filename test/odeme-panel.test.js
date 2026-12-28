@@ -379,3 +379,27 @@ test("yönetici: havale kaydı dönemi uzatır; Ödemeler listesi duruma göre s
     await e.close();
   }
 });
+
+test("yıllık ödeme panelden: fiyatlar sayfada, PayTR'ye 10 aylık tutar gider, bildirimle 12 ay uzar; hatalı dönem reddedilir", async () => {
+  const e = await start({ trialEnds: NOW - DAY });
+  try {
+    const t = (await e.owner.get("/panel/abonelik")).text;
+    for (const s of ["4.788,00", "10.788,00", "22.788,00", "2 ay bedava"]) assert.ok(t.includes(s), s);
+    assert.match(t, /name="donem" value="aylik" checked/);
+    const bad = await pay(e, { donem: "omurboyu" });
+    assert.equal(bad.status, 400);
+    assert.match(bad.text, /ödeme dönemi seçin/);
+    assert.equal(e.tokenCalls.length, 0);
+    const r = await pay(e, { paket: "baslangic", donem: "yillik" });
+    assert.equal(r.status, 200);
+    assert.match(r.text, /1 yıl · Toplam <b>4\.788,00 TL/);
+    const f = e.tokenCalls[0].form;
+    assert.equal(f.payment_amount, "478800");
+    assert.match(JSON.parse(Buffer.from(f.user_basket, "base64").toString())[0][0], /1 yıl/);
+    const n = await e.notify({ merchant_oid: f.merchant_oid, status: "success", total_amount: "478800", hash: sign(f.merchant_oid, "success", "478800"), test_mode: "1" });
+    assert.equal(n.text, "OK");
+    assert.deepEqual([e.row().paid_until_ms, e.row().billing_period], [localToMs(2027, 12, 23, "10:00"), "yillik"]);
+  } finally {
+    await e.close();
+  }
+});

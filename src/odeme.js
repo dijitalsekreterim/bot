@@ -1,4 +1,4 @@
-// Abonelik ödemeleri: aylık elle ödeme (PayTR iFrame ya da yöneticinin girdiği havale). Kayıtlı kartla otomatik
+// Abonelik ödemeleri: aylık ya da yıllık elle ödeme (PayTR iFrame ya da yöneticinin girdiği havale). Kayıtlı kartla otomatik
 // çekim yok (PayTR'den ayrı servis onayı gerekir).
 // - Tutarlar her zaman sunucuda paket tablosundan hesaplanır (tarayıcıdan gelen tutar kullanılmaz); net, KDV ve
 //   toplam ayrı ayrı kuruş olarak saklanır.
@@ -11,6 +11,8 @@ const indirim = require("./indirim");
 const { localParts, localToMs, DAY_MS } = require("./time");
 
 const KDV_RATE = 20; // %
+const YEARLY_MONTHS = 12;
+const YEARLY_PAID_MONTHS = 10; // yıllık ödemede 12 ay yerine 10 aylık ücret (site: "2 ay bedava")
 const STATUSES = { bekliyor: "Bekliyor", odendi: "Ödendi", basarisiz: "Başarısız", inceleme: "İncelenecek" };
 const METHODS = { paytr: "Kart (PayTR)", havale: "Havale / EFT", indirim: "İndirimle ücretsiz" };
 
@@ -61,6 +63,8 @@ const graceDays = () => {
 // yonetim.js bu modülü migrate sırasında çağırdığı için paket tablosu geç yüklenir (döngüsel require)
 const planPrices = () => require("./yonetim").PLAN_PRICES;
 const priceKurus = (plan) => (Object.hasOwn(planPrices(), plan) ? planPrices()[plan] * 100 : null);
+// n aylık liste fiyatı; tam yıl alınırsa 10 aylık ücret
+const listKurusFor = (unit, months) => unit * (months === YEARLY_MONTHS ? YEARLY_PAID_MONTHS : months);
 const kdvOf = (net) => Math.round((net * KDV_RATE) / 100);
 const hhmm = (p) => `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
 
@@ -82,12 +86,17 @@ function newPeriodEnd(b, nowMs, months = 1) {
   return addMonths(start, months);
 }
 
-// Fiyat teklifi. codeText boşsa işletmenin süren indirimi (varsa) uygulanır.
-function quote(db, businessId, plan, codeText, nowMs) {
-  const list = priceKurus(plan);
-  if (list == null) return { error: "Paket bulunamadı." };
+// Fiyat teklifi (months: 1 aylık, 12 yıllık). codeText boşsa işletmenin süren indirimi (varsa) uygulanır.
+// İndirim kodları yalnızca aylık ödemede geçerlidir: yıllıkta uygulanmaz, hakkı da harcanmaz.
+function quote(db, businessId, plan, codeText, nowMs, months = 1) {
+  const unit = priceKurus(plan);
+  if (unit == null) return { error: "Paket bulunamadı." };
+  if (months !== 1 && months !== YEARLY_MONTHS) return { error: "Lütfen bir ödeme dönemi seçin." };
+  const list = listKurusFor(unit, months);
   let discount = null;
-  if (String(codeText || "").trim()) {
+  if (months === YEARLY_MONTHS) {
+    // indirimsiz
+  } else if (String(codeText || "").trim()) {
     const c = indirim.check(db, businessId, codeText, nowMs);
     if (!c.ok) return { error: c.error, plan, listKurus: list };
     discount = { codeId: c.code.id, code: c.code.code, kind: c.code.kind, value: c.code.value, months: c.code.months, source: "yeni" };
@@ -123,17 +132,17 @@ function applyPaid(db, p, nowMs) {
   // Yöneticinin verdiği askı / iptal kararı ödemeyle değişmez; deneme ve aktif işletme aktif olur
   const status = b.status === "askida" || b.status === "iptal" ? b.status : "aktif";
   db.prepare(
-    "UPDATE businesses SET paid_until_ms = ?, plan = ?, billing_period = 'aylik', status = ?, odeme_takibi = 1, cancel_requested_ms = NULL, cancel_at_ms = NULL, auto_renew = 1 WHERE id = ?"
-  ).run(end, p.plan, status, b.id);
+    "UPDATE businesses SET paid_until_ms = ?, plan = ?, billing_period = ?, status = ?, odeme_takibi = 1, cancel_requested_ms = NULL, cancel_at_ms = NULL, auto_renew = 1 WHERE id = ?"
+  ).run(end, p.plan, p.months === YEARLY_MONTHS ? "yillik" : "aylik", status, b.id);
   if (p.discount_code_id != null) indirim.consume(db, { businessId: b.id, codeId: p.discount_code_id, source: p.discount_source }, nowMs);
   return end;
 }
 
 // PayTR ödemesi başlatılırken: teklif + kod hakkı kontrolü + bekleyen kayıt aynı işlemde (limit aşılamaz).
 // Toplam 0 ise (ör. %100 indirim) PayTR'ye gidilmeden ödendi sayılır.
-function createPending(db, { businessId, plan, codeText, oid, testMode, nowMs }) {
+function createPending(db, { businessId, plan, codeText, oid, testMode, nowMs, months = 1 }) {
   return tx(db, () => {
-    const q = quote(db, businessId, plan, codeText, nowMs);
+    const q = quote(db, businessId, plan, codeText, nowMs, months);
     if (q.error) return { error: q.error };
     const name = (db.prepare("SELECT name FROM businesses WHERE id = ?").get(businessId) || {}).name || null;
     const d = q.discount;
@@ -141,8 +150,8 @@ function createPending(db, { businessId, plan, codeText, oid, testMode, nowMs })
     db.prepare(
       `INSERT INTO abonelik_odemeleri (isletme_id, isletme_adi, merchant_oid, method, plan, months, list_kurus, discount_kurus, net_kurus, kdv_kurus, total_kurus,
          discount_code_id, discount_code, discount_source, status, test_mode, created_ms, updated_ms)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'bekliyor', ?, ?, ?)`
-    ).run(businessId, name, oid, free ? "indirim" : "paytr", plan, q.listKurus, q.discountKurus, q.netKurus, q.kdvKurus, q.totalKurus, d ? d.codeId : null, d ? d.code : null, d ? d.source : null, testMode ? 1 : 0, nowMs, nowMs);
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'bekliyor', ?, ?, ?)`
+    ).run(businessId, name, oid, free ? "indirim" : "paytr", plan, months, q.listKurus, q.discountKurus, q.netKurus, q.kdvKurus, q.totalKurus, d ? d.codeId : null, d ? d.code : null, d ? d.source : null, testMode ? 1 : 0, nowMs, nowMs);
     if (free) {
       const p = getByOid(db, oid);
       const end = applyPaid(db, p, nowMs);
@@ -185,7 +194,7 @@ function recordManual(db, { businessId, plan, months = 1, totalKurus = null, not
   if (!Number.isInteger(n) || n < 1 || n > 12) return { error: "Ay sayısı 1 ile 12 arasında olmalı." };
   const b = db.prepare("SELECT id, name FROM businesses WHERE id = ?").get(businessId);
   if (!b) return { error: "İşletme bulunamadı." };
-  const list = unit * n;
+  const list = listKurusFor(unit, n);
   let net = list;
   let kdv = kdvOf(net);
   let total = net + kdv;
@@ -251,6 +260,7 @@ async function call(name, business, log = () => {}) {
 
 module.exports = {
   KDV_RATE,
+  YEARLY_MONTHS,
   STATUSES,
   METHODS,
   migrate,

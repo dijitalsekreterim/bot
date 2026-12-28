@@ -157,7 +157,7 @@ ${error ? html`<div class="flash err">${error}</div>` : ""}
 <label for="isletme">İşletme</label><select id="isletme" name="isletme" required><option value="">Seçin</option>${businesses.map((b) => html`<option value="${b.id}"${sel(values.isletme, b.id)}>${b.name} (#${b.id})</option>`)}</select>
 <div class="row"><div><label for="paket">Paket</label><select id="paket" name="paket">${Object.entries(yon.PLANS).map(([k, l]) => html`<option value="${k}"${sel(values.paket, k)}>${l}</option>`)}</select></div>
 <div><label for="ay">Ay</label><input id="ay" type="number" name="ay" value="${values.ay || "1"}" min="1" max="12"></div></div>
-<label for="tutar">Alınan toplam, KDV dahil (TL; boş bırakılırsa paket fiyatı + KDV)</label><input id="tutar" type="text" name="tutar" value="${values.tutar || ""}" inputmode="decimal">
+<label for="tutar">Alınan toplam, KDV dahil (TL; boş bırakılırsa paket fiyatı + KDV; 12 ayda 10 aylık ücret)</label><input id="tutar" type="text" name="tutar" value="${values.tutar || ""}" inputmode="decimal">
 <label for="not">Not (ör. dekont no)</label><input id="not" type="text" name="not" value="${values.not || ""}" maxlength="200">
 <p class="muted">Kayıt, işletmenin dönemini PayTR ödemesiyle aynı şekilde uzatır (bitiş gelecekteyse ondan, değilse bugünden).</p>
 <button class="btn" type="submit">Havaleyi kaydet</button></form>`;
