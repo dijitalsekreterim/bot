@@ -254,13 +254,14 @@ async function handleEvent(db, ev) {
 
 // Cevaplanamayan müşteri sorusu: sahip yeni randevu bildirimlerini açtıysa ve son 24 saatte yazdıysa düz mesaj
 // gider; pencere dışındaysa şablonla gönderilmez (soru zaten paneldeki listede bekler). Müşteri numarası maskelenir.
-async function handleQuestion(db, { businessId, questionId, customerKey, nowMs = config.now() }) {
+async function handleQuestion(db, { businessId, questionId, customerKey, contactPhone = null, note = false, nowMs = config.now() }) {
   const s = getSettings(db, businessId);
   if (!s.notify_phone || !s.notify_new) return "off";
   const business = getBusinessRow(db, businessId);
   const q = db.prepare("SELECT question FROM sss_sorular WHERE id = ? AND business_id = ?").get(questionId, businessId);
   if (!business || !business.active || !q) return "ignored";
-  const text = `❓ Botun cevaplayamadığı soru (${maskPhone(customerKey)}):\n"${q.question}"\n\nCevabını panelde Sorular bölümünden ekleyebilirsiniz; bot bir dahakine bilir.`;
+  // note: gecikme haberi, geri arama ya da KVKK talebi; sahip müşteriye dönebilsin diye numara maskelenmez (yalnızca mesajda, kayıtlarda değil)
+  const text = note ? `📩 ${q.question}${contactPhone ? `\n\nMüşteri: +${contactPhone}` : ""}` : `❓ Botun cevaplayamadığı soru (${maskPhone(customerKey)}):\n"${q.question}"\n\nCevabını panelde Sorular bölümünden ekleyebilirsiniz; bot bir dahakine bilir.`;
   const result = await deliver(db, business, s.notify_phone, text, nowMs, config.sender, null);
   config.log(`Sahip bildirimi (soru #${questionId}) ${maskPhone(s.notify_phone)} -> ${result}`);
   return result;

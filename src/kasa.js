@@ -189,8 +189,7 @@ function stats(db, business, kind, nowMs) {
   // Doluluk: randevu dakikası / açık dakika (personel varsa aktif personel sayısıyla, yoksa kapasiteyle çarpılır)
   let openMin = 0;
   for (let d = from; d < to; d += DAY_MS) {
-    const wd = localParts(d + 12 * 3600 * 1000).weekday;
-    for (const [o, c] of (business.hours && business.hours[String(wd)]) || []) openMin += Math.max(0, toMin(c) - toMin(o));
+    for (const [o, c] of require("./kapali").ranges(business, d)) openMin += Math.max(0, toMin(c) - toMin(o));
   }
   const staffCount = db.prepare("SELECT COUNT(*) AS n FROM staff WHERE business_id = ? AND active = 1").get(business.id).n;
   const seats = staffCount || Math.max(1, business.parallel_capacity || 1);

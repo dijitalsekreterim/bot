@@ -7,6 +7,7 @@ const staffMod = require("./staff");
 const occupancy = require("./occupancy");
 const guzellik = require("./guzellik");
 const google = require("./google-takvim");
+const kapali = require("./kapali");
 
 // Ek kontroller: güzellik merkezinde cihaz / oda, Google Takvim bağlıysa dış dolu saatler (ikisi de yoksa null)
 function extraChecker(db, business, serviceId, dayStartMs) {
@@ -58,7 +59,7 @@ function freeSlotsForDay(db, business, service, dayStartMs, nowMs, staffId = nul
   }
 
   const p = localParts(dayStartMs + 12 * 60 * 60 * 1000); // günün ortası: doğru tarih/gün
-  const ranges = business.hours[String(p.weekday)] || [];
+  const ranges = kapali.ranges(business, dayStartMs);
   if (!ranges.length) return [];
   const busy = busyAround(db, business, dayStartMs);
   return slotsInRanges(p, ranges, service, business.slot_step_min * 60000, nowMs + business.min_lead_min * 60000, busy, {

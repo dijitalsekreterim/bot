@@ -6,6 +6,7 @@
 const db_ = require("./db");
 const staffMod = require("./staff");
 const occupancy = require("./occupancy");
+const kapali = require("./kapali");
 const { staffCandidatesAt } = require("./slots");
 const { DAY_MS, localParts, localToMs, startOfLocalDay } = require("./time");
 
@@ -47,7 +48,7 @@ function tryBook(db, { business, service, startMs, nowMs, phone, name = null, st
     const endMs = startMs + occupancy.parts(svc).total * 60000;
     const dayStart = startOfLocalDay(startMs);
     if (!staffMod.hasActiveStaff(db, b.id)) {
-      const ranges = b.hours[String(localParts(dayStart + 12 * 3600 * 1000).weekday)] || [];
+      const ranges = kapali.ranges(b, dayStart);
       return fitsRanges(ranges, dayStart, startMs, endMs) ? { staffId: null, staffCandidates: null } : { error: "uygun_degil" };
     }
     if (staffId != null) {

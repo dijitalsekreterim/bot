@@ -10,6 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const db_ = require("./db");
 const staffMod = require("./staff");
+const kapali = require("./kapali");
 const notify = require("./notify");
 const flowtoken = require("./flowtoken");
 const { freeSlotsForDay } = require("./slots");
@@ -338,9 +339,8 @@ function resolve(ctx, sel = {}) {
   const freeOn = (day) => (service ? freeSlotsForDay(db, business, service, day, nowMs, staffId) : []);
   // Hizmet seçilmeden: işletmenin (ya da personelin) çalıştığı günler açık
   const worksOn = (day) => {
-    const wd = String(localParts(day + 12 * 3600 * 1000).weekday);
     if (active.length) return active.some((s) => staffMod.staffRangesForDay(s, business, day).length);
-    return (business.hours[wd] || []).length > 0;
+    return kapali.ranges(business, day).length > 0;
   };
   const open = days.filter((d) => (service ? freeOn(d).length > 0 : worksOn(d)));
   let day = dayFromIso(sel.tarih);
