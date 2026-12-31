@@ -1,6 +1,7 @@
 // Panel sayfaları: sunucuda üretilen HTML. Tüm değişkenler `html` etiketiyle otomatik kaçışlanır;
 // kaçışsız ekleme yalnızca raw() ile, sadece kendi ürettiğimiz HTML için yapılır.
 const { fmtTime, fmtDate } = require("../time");
+const kapali = require("../kapali");
 const takvi = require("../takvi");
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -393,7 +394,7 @@ ${extra || ""}<div class="actions"><button class="btn" type="submit">Kaydet</but
 const GUNLER = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"];
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
-function hoursPage(ctx, { form, error }) {
+function hoursPage(ctx, { form, error, closed = [], closedError }) {
   const body = html`<h1>Çalışma saatleri</h1>
 <p class="muted">Her gün için kapalı seçin ya da bir veya iki zaman aralığı girin (ör. öğle arası için 09:00–12:00 ve 13:00–19:00). Gece yarısına kadar açıksanız kapanışa 00:00 yazın.</p>
 ${error ? html`<div class="flash err">${error}</div>` : ""}
@@ -404,7 +405,15 @@ ${DAY_ORDER.map((d) => {
 <div class="r"><input type="time" name="a1_${d}" value="${f.a1}" aria-label="${GUNLER[d]} açılış"> – <input type="time" name="b1_${d}" value="${f.b1}" aria-label="${GUNLER[d]} kapanış"></div>
 <div class="r"><input type="time" name="a2_${d}" value="${f.a2}" aria-label="${GUNLER[d]} 2. aralık başlangıç"> – <input type="time" name="b2_${d}" value="${f.b2}" aria-label="${GUNLER[d]} 2. aralık bitiş"></div></div>`;
 })}
-<button class="btn block" type="submit">Kaydet</button></form>`;
+<button class="btn block" type="submit">Kaydet</button></form>
+<h2 id="kapali">Kapalı günler</h2>
+<p class="muted">Bayram, resmi tatil ya da izin günlerinizi ekleyin. Bot o günlerde randevu vermez ve soran müşteriye kapalı olduğunuzu söyler. Resmi tatiller kendiliğinden eklenmez.</p>
+${closedError ? html`<div class="flash err">${closedError}</div>` : ""}
+<form class="card" method="post" action="/panel/saatler/kapali">${csrfField(ctx.csrf)}
+<label for="kfrom">Tarih</label><input id="kfrom" type="date" name="from" required>
+<label for="kto">Bitiş tarihi (birden fazla günse)</label><input id="kto" type="date" name="to">
+<button class="btn block" type="submit">Kapalı gün ekle</button></form>
+${closed.length ? html`<ul class="list">${closed.map((d) => html`<li class="appt"><div class="i"><b>${fmtDate(kapali.dayOf(d))}</b> <span class="muted">${d.slice(0, 4)}</span></div><div class="s"><form method="post" action="/panel/saatler/kapali-sil">${csrfField(ctx.csrf)}<input type="hidden" name="d" value="${d}"><button class="btn ghost sm" type="submit" aria-label="${fmtDate(kapali.dayOf(d))} kapalı gününü kaldır">Kaldır</button></form></div></li>`)}</ul>` : html`<p class="muted">Eklenmiş kapalı gün yok.</p>`}`;
   return layout({ ...ctx, active: "saatler" }, "Çalışma saatleri", body);
 }
 

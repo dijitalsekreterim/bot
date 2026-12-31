@@ -2,6 +2,7 @@
 // Aktif personeli olmayan işletmede hiçbir şey değişmez: bot ve panel eskisi gibi işletme bazında çalışır.
 // Veritabanı değişiklikleri yalnızca eklemelidir (yeni tablo / yeni sütun).
 const { localParts, localToMs, startOfLocalDay } = require("./time");
+const kapali = require("./kapali");
 
 const columns = (db, table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
 
@@ -195,7 +196,7 @@ function staffRangesForDay(staff, business, dayStartMs) {
   const p = localParts(dayStartMs + 12 * 60 * 60 * 1000);
   if ((staff.offWeekdays || []).includes(p.weekday)) return [];
   if ((staff.offDates || []).includes(isoOf(p))) return [];
-  const businessRanges = (business.hours || {})[String(p.weekday)] || [];
+  const businessRanges = kapali.ranges(business, dayStartMs); // kapalı günde (tatil) boş
   if (!staff.hours) return businessRanges;
   return intersectRanges(staff.hours[String(p.weekday)] || [], businessRanges);
 }

@@ -17,6 +17,7 @@ const calendar = require("./calendar");
 const flows = require("../flows");
 const { freeSlotsForDay, staffCandidatesAt } = require("../slots");
 const staffMod = require("../staff");
+const kapali = require("../kapali");
 const staffPage = require("./staff-page");
 const kurulum = require("../kurulum");
 const kurulumPage = require("./kurulum-page");
@@ -88,13 +89,16 @@ const FLASH = {
   hizmet_guncellendi: "Hizmet güncellendi.",
   hizmet_durum: "Hizmet durumu güncellendi.",
   saatler: "Çalışma saatleri kaydedildi.",
+  kapali_eklendi: "Kapalı gün eklendi. Bot o gün için randevu vermeyecek.",
+  kapali_randevulu: "Kapalı gün eklendi ama o gün için alınmış randevular var. Randevular silinmedi; takvimden kontrol edip müşterilerinize haber verin.",
+  kapali_silindi: "Kapalı gün kaldırıldı. O gün yeniden randevu alınabilir.",
   ayarlar: "Ayarlar kaydedildi.",
   yapay_zeka: "Yapay zekâ ayarı kaydedildi.",
   sifre: "Şifreniz değiştirildi. Diğer cihazlardaki oturumlar kapatıldı.",
 };
 
 Object.assign(FLASH, YON_FLASH, staffPage.FLASH, guzellikPage.FLASH, googlePage.FLASH);
-const FLASH_WARN = new Set(["google_hata", "g_hata", "odeme_hata", "odeme_yok", "katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
+const FLASH_WARN = new Set(["kapali_randevulu", "google_hata", "g_hata", "odeme_hata", "odeme_yok", "katilim_yok", "iptal_bildirilemedi", "iptal_yok", "iptal_gecmis", "personel_pasif_randevulu"]);
 const LOGIN_NOTICE = { cikis: "Çıkış yaptınız.", sifirlandi: "Şifreniz değiştirildi. Yeni şifrenizle giriş yapın." };
 
 // ---- Doğrulama yardımcıları
@@ -128,7 +132,7 @@ function normalizePhone(input) {
 
 function withinHours(business, startMs, endMs) {
   const p = localParts(startMs);
-  const ranges = business.hours[String(p.weekday)] || [];
+  const ranges = kapali.ranges(business, startOfLocalDay(startMs));
   return ranges.some(([open, close]) => {
     const o = localToMs(p.year, p.month, p.day, open);
     const c = localToMs(p.year, p.month, p.day, close);
@@ -498,11 +502,22 @@ function createPanel(db, opts = {}) {
     }
 
     if (path === "/panel/saatler") {
-      if (method === "GET") return r.send(200, views.hoursPage(ctx, { form: hoursToForm(business.hours) }));
+      if (method === "GET") return r.send(200, views.hoursPage(ctx, { form: hoursToForm(business.hours), closed: kapali.list(business, t) }));
       const p = parseHoursForm(body);
-      if (p.error) return r.send(400, views.hoursPage(ctx, { form: p.form, error: p.error }));
+      if (p.error) return r.send(400, views.hoursPage(ctx, { form: p.form, error: p.error, closed: kapali.list(business, t) }));
       pdb.saveHours(db, bid, p.hours);
       return r.redirect("/panel/saatler?m=saatler");
+    }
+
+    if (path === "/panel/saatler/kapali" && method === "POST") {
+      const res = kapali.add(db, bid, { from: String(body.from || ""), to: String(body.to || "") }, t);
+      if (res.error) return r.send(400, views.hoursPage(ctx, { form: hoursToForm(business.hours), closed: kapali.list(business, t), closedError: res.error }));
+      const busy = res.added.some((d) => db_.getAppointmentsBetween(db, bid, kapali.dayOf(d), kapali.dayOf(d) + DAY_MS).length);
+      return r.redirect(`/panel/saatler?m=${busy ? "kapali_randevulu" : "kapali_eklendi"}`);
+    }
+    if (path === "/panel/saatler/kapali-sil" && method === "POST") {
+      kapali.remove(db, bid, String(body.d || ""));
+      return r.redirect("/panel/saatler?m=kapali_silindi");
     }
 
     if (path === "/panel/ayarlar") {

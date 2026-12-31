@@ -56,7 +56,7 @@ function precheck(db, b, svc, startMs, staffId, t) {
     return ids.some((sid) => occupancy.fits(plan.intervals, busy(sid), 1)) ? "ok" : "dolu";
   }
   const dayStart = startOfLocalDay(startMs);
-  const ranges = b.hours[String(localParts(dayStart + 12 * 3600 * 1000).weekday)] || [];
+  const ranges = require("../kapali").ranges(b, dayStart);
   if (!booking.fitsRanges(ranges, dayStart, startMs, endMs)) return "saat_disi";
   return occupancy.fits(plan.intervals, busy(null), occupancy.capacityOf(b)) ? "ok" : "dolu";
 }

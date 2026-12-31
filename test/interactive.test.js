@@ -444,7 +444,7 @@ test("Randevularım: liste → İptal et / Geri → Evet, iptal et / Hayır", ()
   assert.equal(l.rows[0].title, "22 Ara Sal 10:00");
   assert.equal(l.rows[0].description, "Saç kesimi");
   const a = one(tap(l.rows[0].id));
-  assert.deepEqual(titles(a), ["İptal et", "Geri"]);
+  assert.deepEqual(titles(a), ["İptal et", "Saatini değiştir", "Geri"]);
   assert.equal(one(tap("ax:back", "Geri")).kind, "list");
   tap(l.rows[0].id);
   const c = one(tap(a.buttons[0].id, "İptal et"));

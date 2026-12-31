@@ -2,7 +2,8 @@
 // Kural tabanlıdır (yapay zekâ ya da dış servis yok). Bilgi yoksa ya da soru anlaşılmazsa uydurmaz:
 // "Bu konuda bilgim yok, işletmeye iletiyorum" der ve soru panelde "Cevaplanamayan sorular" listesine yazılır.
 const nlu = require("./nlu");
-const { DAY_MS, localParts, startOfLocalDay } = require("./time");
+const { DAY_MS, localParts, startOfLocalDay, fmtDate } = require("./time");
+const kapali = require("./kapali");
 
 const GUNLER = nlu.GUNLER;
 const MAX_SSS = 10;
@@ -99,7 +100,7 @@ const fuzzyHas = (k, words) => toks(k).some((t) => t.length >= 5 && words.some((
 const SYN = {
   hours: ["acik mi", "acik misiniz", "acikmisiniz", "acikmi", "acik olur", "kacta acil", "kacta kapan", "kaca kadar", "calisiyor musunuz", "calisiyormusunuz",
     "calisiyor mu", "kapali mi", "kapali misiniz", "kapalimisiniz", "mesai", "calisma saat", "saat kacta", "kacta acik"],
-  duration: ["ne kadar sur", "kac dakika", "kac dk", "kac saat sur", "suresi", "sure ne", "ne kadar zaman", "uzun sur"],
+  duration: ["ne kadar sur", "kac dakika", "kac dk", "kac saat sur", "suresi", "sure ne", "ne kadar zaman", "uzun sur", "surer mi"],
   price: ["fiyat", "ucret", "ne kadar", "kac para", "kac tl", "kac lira", "kaca", "kac liraya"],
   staff: ["hangi usta", "hangi personel", "hangi uzman", "kim kes", "kim yap", "kim bak", "ustalar", "ustaniz", "ustalariniz", "personeliniz", "calisanlar", "kimler calis", "uzmanlar"],
   parking: ["otopark", "park yeri", "park yer", "park edebil", "park var", "araba", "arabayla", "aracla", "arac park"],
@@ -107,12 +108,13 @@ const SYN = {
   access: ["engelli", "tekerlekli", "rampa", "asansor"],
   kids: ["cocuk", "bebek", "cocuklar", "kucuk yas", "yasinda"],
   walkin: ["randevusuz", "randevu almadan", "randevu olmadan", "direk gel", "direkt gel", "dogrudan gel", "sira ile", "sirayla"],
-  cancelPolicy: ["iptal kural", "iptal ucret", "iptal politika", "iptal sart", "iptal edersem", "iptal etsem", "iptal edebilir miyim", "son dakika iptal", "kac saat once iptal"],
+  cancelPolicy: ["iptal kural", "iptal ucret", "iptal politika", "iptal sart", "iptal edersem", "iptal etsem", "iptal olur mu", "iptal edebilir miyim", "son dakika iptal", "kac saat once iptal"],
   campaign: ["kampanya", "indirim", "ogrenci", "firsat", "promosyon"],
 };
 const FUZZY = { parking: ["otopark"], payment: ["havale", "temassiz"], access: ["engelli", "tekerlekli"], campaign: ["kampanya", "indirim"], walkin: ["randevusuz"], kids: ["cocuklar"] };
 
 function matches(k, kind) {
+  if (kind === "price") k = nlu.withoutUntil(k); // "kaça kadar açıksınız" fiyat sorusu değil
   return has(k, SYN[kind]) || (FUZZY[kind] ? fuzzyHas(k, FUZZY[kind]) : false);
 }
 
@@ -142,9 +144,9 @@ function askedDay(k, nowMs) {
 
 function hoursOnDay(business, dayStart, nowMs, k) {
   const wd = localParts(dayStart + 12 * 3600 * 1000).weekday;
-  const ranges = (business.hours && business.hours[String(wd)]) || [];
+  const ranges = kapali.ranges(business, dayStart);
   const diff = Math.round((dayStart - startOfLocalDay(nowMs)) / DAY_MS);
-  const label = diff === 0 ? "Bugün" : diff === 1 ? "Yarın" : `${GUNLER[wd]} günü`;
+  const label = diff === 0 ? "Bugün" : diff === 1 ? "Yarın" : kapali.isClosed(business, dayStart) ? fmtDate(dayStart) : `${GUNLER[wd]} günü`;
   if (!ranges.length) return pick([`${label} kapalıyız.`, `${label} maalesef kapalıyız 🙏`, `${label} çalışmıyoruz.`], k);
   const span = ranges.map(([a, b]) => `${a}–${b}`).join(" ve ");
   return pick([`${label} ${span} arası açığız 😊`, `Evet, ${label.toLocaleLowerCase("tr")} ${span} arası açığız.`, `${label} ${span} saatleri arasında hizmet veriyoruz.`], k);
@@ -179,8 +181,10 @@ function answer(k, { business, services = [], staff = [], extra = emptyExtra(), 
     add(pick([`${svc.name} yaklaşık ${svc.duration_min} dakika sürüyor.`, `${svc.name} ortalama ${svc.duration_min} dk sürer.`], k));
     covers.add("price");
   } else if (svc && matches(k, "price")) {
-    if (fill(svc.price_text)) add(pick([`${svc.name}: ${svc.price_text} (${svc.duration_min} dk)`, `${svc.name} ücretimiz ${svc.price_text}, yaklaşık ${svc.duration_min} dakika sürüyor.`], k));
-    else missing.push("price"); // fiyat girilmemiş: genel fiyat listesi (süreler) gösterilir, uydurulmaz
+    if (fill(svc.price_text)) {
+      add(pick([`${svc.name}: ${svc.price_text} (${svc.duration_min} dk)`, `${svc.name} ücretimiz ${svc.price_text}, yaklaşık ${svc.duration_min} dakika sürüyor.`], k));
+      covers.add("price"); // tek hizmet soruldu: tüm liste ayrıca gönderilmez
+    } else missing.push("price"); // fiyat girilmemiş: genel fiyat listesi (süreler) gösterilir, uydurulmaz
   }
   if (matches(k, "staff")) {
     const list = svc ? staff.filter((s) => !s.serviceIds || s.serviceIds.includes(svc.id)) : staff;

@@ -279,3 +279,9 @@ Randevular SQLite dosyasında tutulur: `/app/data/bot.db`. Coolify'da uygulamaya
 ## Google yorum isteği
 
 İşletme, panel → **İşletme bilgileri** sayfasına Google yorum bağlantısını (Google İşletme Profili → "Yorum iste") girerse, randevu bittikten `REVIEW_DELAY_HOURS` (varsayılan 3) saat sonra müşteriye bir kez nazik bir yorum mesajı gider. Herkese sorulur (yalnızca memnun müşteriye sormak Google kurallarına aykırıdır), ödül vaat edilmez. Aynı müşteriye 30 günde en fazla bir istek; 48 saatten eski randevular ve elle eklenen (telefonsuz) randevular atlanır. Müşteri son 24 saatte yazmadıysa `REVIEW_TEMPLATE` (onaylı şablon: {{1}} işletme, {{2}} hizmet, {{3}} bağlantı) varsa o kullanılır, yoksa atlanır.
+
+## Kapalı günler ve randevu değiştirme
+
+- **Kapalı günler:** Panelde Çalışma saatleri sayfasının altından tek gün ya da tarih aralığı eklenir (`businesses.closed_dates_json`). O gün bot, WhatsApp formu ve personel takvimi randevu vermez. Bir günün çalışma aralıkları her yerde `src/kapali.js` içindeki `ranges()` ile okunur; haftalık saatleri doğrudan okumayın. Alınmış randevular silinmez, panel uyarır.
+- **Randevu değiştirme:** "ertele", "randevumu yarın 16'ya al" gibi mesajlarda önce yeni saat alınır, sonra eski randevu iptal edilir.
+- **İşletmeye iletilen mesajlar:** Gecikme, yetkiliyle görüşme ve KVKK / mesaj istememe talepleri Sorular sayfasına yazılır; sahip son 24 saatte yazdıysa WhatsApp'tan da bildirilir.

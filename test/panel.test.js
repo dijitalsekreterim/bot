@@ -682,3 +682,32 @@ test("işletme bilgileri sayfası: kaydet, doğrula, kaçış, CSRF, işletmeye 
     await env.close();
   }
 });
+
+test("kapalı günler panelden eklenir ve silinir; randevulu günde uyarır; başka işletmeyi etkilemez", async () => {
+  const s = await start();
+  try {
+    const kapali = require("../src/kapali");
+    const c = await setupOwner(s);
+    let r = await c.submit("/panel/saatler", "/panel/saatler/kapali", { from: "2027-01-01", to: "" });
+    assert.match(r.location, /m=kapali_eklendi/);
+    r = await c.get("/panel/saatler");
+    assert.match(r.text, /1 Ocak Cuma/);
+    const rows = (id) => kapali.list(s.db.prepare("SELECT * FROM businesses WHERE id = ?").get(id), NOW);
+    assert.deepEqual(rows(s.A), ["2027-01-01"]);
+    assert.deepEqual(rows(s.B), []);
+    r = await c.submit("/panel/saatler", "/panel/saatler/kapali", { from: "2020-01-01", to: "" });
+    assert.equal(r.status, 400);
+    assert.match(r.text, /Geçmiş bir tarih/);
+    const st = localToMs(2026, 12, 24, "14:00");
+    db_.bookAppointment(s.db, { businessId: s.A, serviceId: db_.getServices(s.db, s.A)[0].id, phone: "905550000001", name: "Ali", startMs: st, endMs: st + 30 * 60000, nowMs: NOW });
+    r = await c.submit("/panel/saatler", "/panel/saatler/kapali", { from: "2026-12-24", to: "2026-12-25" });
+    assert.match(r.location, /m=kapali_randevulu/);
+    assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM appointments WHERE status = 'confirmed'").get().n, 1); // randevu silinmez
+    r = await c.submit("/panel/saatler", "/panel/saatler/kapali-sil", { d: "2027-01-01" });
+    assert.match(r.location, /m=kapali_silindi/);
+    assert.deepEqual(rows(s.A), ["2026-12-24", "2026-12-25"]);
+    assert.equal((await c.post("/panel/saatler/kapali", { from: "2027-02-01" })).status, 403); // CSRF anahtarı yok
+  } finally {
+    s.close();
+  }
+});

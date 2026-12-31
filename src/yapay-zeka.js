@@ -10,7 +10,8 @@ const sss = require("./sss");
 const bizinfo = require("./bizinfo");
 const staffMod = require("./staff");
 const db_ = require("./db");
-const { localParts } = require("./time");
+const { localParts, fmtDate } = require("./time");
+const kapali = require("./kapali");
 
 const API_URL = "https://api.anthropic.com/v1/messages";
 const MARKER = "BILGI_YOK";
@@ -81,7 +82,7 @@ const SYSTEM_PROMPT = (businessName) =>
   ].join("\n");
 
 const GUN = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"];
-function businessBlock(db, business) {
+function businessBlock(db, business, nowMs = Date.now()) {
   const info = bizinfo.getInfo(db, business.id);
   const extra = sss.getExtra(db, business.id);
   const services = db_.getServices(db, business.id);
@@ -95,6 +96,8 @@ function businessBlock(db, business) {
     const r = (business.hours && business.hours[String(d)]) || [];
     lines.push(`- ${GUN[d]}: ${r.length ? r.map(([a, b]) => `${a}–${b}`).join(", ") : "kapalı"}`);
   }
+  const closed = kapali.list(business, nowMs);
+  if (closed.length) lines.push(`Kapalı günler: ${closed.map((d) => fmtDate(kapali.dayOf(d))).join(", ")}`);
   if (services.length) {
     lines.push("Hizmetler:");
     for (const s of services) lines.push(`- ${s.name}: ${s.duration_min} dk${s.price_text ? `, ${s.price_text}` : ", fiyat bilgisi yok"}`);
@@ -154,7 +157,7 @@ async function ask(db, business, customerKey, text, nowMs) {
     max_tokens: MAX_TOKENS,
     system: [
       { type: "text", text: SYSTEM_PROMPT(business.name) },
-      { type: "text", text: businessBlock(db, business), cache_control: { type: "ephemeral" } }, // işletme bilgisi önbelleğe alınabilir
+      { type: "text", text: businessBlock(db, business, nowMs), cache_control: { type: "ephemeral" } }, // işletme bilgisi önbelleğe alınabilir
     ],
     messages: [...historyFor(business.id, customerKey, nowMs), { role: "user", content: q }],
   };

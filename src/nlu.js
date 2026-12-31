@@ -121,9 +121,12 @@ function intents(k) {
   };
 }
 
+// "Kaça kadar açıksınız": saat sorusu; "kaça" fiyat sayılmasın
+const withoutUntil = (k) => k.replace(/(^| )kaca kadar(?= |$)/g, " ").trim();
+
 function faqKinds(k) {
   const out = [];
-  if (hasAny(k, L.price)) out.push("price");
+  if (hasAny(withoutUntil(k), L.price)) out.push("price");
   if (hasAny(k, L.address)) out.push("address");
   if (hasAny(k, L.hours)) out.push("hours");
   if (hasAny(k, L.phone)) out.push("phone");
@@ -344,6 +347,13 @@ function parseDay(k, nowMs, opts = {}) {
   }
   if ((m = /(?:^| )yarin\w*/.exec(k))) return ret(today + DAY_MS, m[0]);
 
+  // Yılbaşı: 1 Ocak ("yılbaşı gecesi / akşamı": 31 Aralık)
+  if ((m = /(?:^| )yilbasi(?:nda|na)?(?: (gecesi|aksami|gunu))?(?= |$)/.exec(k)) && !/yilbasi\w* (sonra|once)/.test(k)) {
+    const eve = m[1] === "gecesi" || m[1] === "aksami";
+    if (eve) return ret(dayMs(tp.year, 12, 31), m[0]);
+    return ret(tp.month === 1 && tp.day === 1 ? today : dayMs(tp.year + 1, 1, 1), m[0]);
+  }
+
   // Haftanın günleri (haftaya salı, bu cuma, pzt)
   const toks = tokensOf(k);
   for (let i = 0; i < toks.length; i++) {
@@ -407,14 +417,16 @@ function parseTime(k, opts = {}) {
     h = +m[1]; mi = +m[2];
     if (m[0].includes(".") && +m[2] <= 12 && !/^(00|15|30|45)$/.test(m[2]) && !/saat/.test(k)) h = null; // 25.12 tarih olabilir
   }
+  // "18 30 olsun": boşlukla yazılmış saat ("15 30 dk" değil)
+  if (h == null && (m = /(?:^| )(\d{1,2}) (00|15|30|45)(?= |$)(?! (?:dk|dakika))/.exec(k)) && +m[1] >= 1 && +m[1] <= 23) { h = +m[1]; mi = +m[2]; }
   if (h == null && (m = new RegExp(`(?:^| )(\\d{1,2})${SUF} ?(bucuk|yarim)`).exec(k))) { h = +m[1]; mi = 30; }
   if (h == null && (m = new RegExp(`(?:^| )saat ?(\\d{1,2})${SUF}(?= |$)`).exec(k))) h = +m[1];
   if (h == null && (m = new RegExp(`(?:^| )(\\d{1,2})${SUF} (gibi|civari|sularinda|dogru|olur|uygun|musait|bos)`).exec(k))) h = +m[1];
   if (h == null && (m = /(?:^| )(\d{1,2})(de|da|te|ta)(?= |$)/.exec(k))) h = +m[1];
   if (h == null && (m = new RegExp(`(?:sabah|ogleden sonra|ogle sonrasi|ogle|oglen|aksam|aksamustu|gece|ikindi) (?:saat )?(\\d{1,2})${SUF}(?= |$)`).exec(k))) h = +m[1];
   if (h == null && opts.bareNumber) {
-    const nums = k.match(/(?:^| )(\d{1,2})(?= |$)/g);
-    if (nums && nums.length === 1) h = +nums[0].trim();
+    const nums = k.match(/(?:^| )(\d{1,2})(?:ye|ya|e|a)?(?= |$)/g); // "yarın 3", "yarın 3e"
+    if (nums && nums.length === 1) h = parseInt(nums[0], 10);
   }
   if (h == null) return period ? { period } : null;
 
@@ -536,6 +548,7 @@ module.exports = {
   editDistance,
   fuzzyEq,
   hasAny,
+  withoutUntil,
   intents,
   yesNo,
   bareNumber,

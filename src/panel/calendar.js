@@ -2,6 +2,7 @@
 // Yalnızca sunucuda üretilen HTML + CSS (panelde JavaScript yok, CSP'ye uygun).
 // Tüm sorgular giriş yapan işletmeyle sınırlıdır; çıktılar html`` ile kaçışlanır.
 const staffMod = require("../staff");
+const kapali = require("../kapali");
 const occupancy = require("../occupancy");
 const pdb = require("./db");
 const { html, raw, layout, quickBox } = require("./views");
@@ -42,10 +43,9 @@ function pickView(url, cookieValue) {
 
 // O gün açık aralıklar (dk): personel seçiliyse onun saatleri ve izinleri; değilse işletme + aktif personel saatleri
 function openRanges(business, staffList, staff, dayStart) {
-  const p = localParts(dayStart + 12 * 3600 * 1000);
   const list = staff
     ? staffMod.staffRangesForDay(staff, business, dayStart)
-    : [...(business.hours[String(p.weekday)] || []), ...staffList.filter((s) => s.active).flatMap((s) => staffMod.staffRangesForDay(s, business, dayStart))];
+    : [...kapali.ranges(business, dayStart), ...staffList.filter((s) => s.active).flatMap((s) => staffMod.staffRangesForDay(s, business, dayStart))];
   return list.map(([a, b]) => [toMin(a), toMin(b)]);
 }
 

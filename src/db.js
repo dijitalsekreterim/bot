@@ -79,6 +79,7 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, "..", "data",
   require("./hizli").migrate(db); // randevunun kaynağı (bot / panel / şimdi geldi) sütunu (eklemeli)
   require("./katilim").migrate(db); // "Geliyorum" onayı ve Geldi / Gelmedi sütunları (eklemeli)
   require("./sss").migrate(db); // akıllı cevaplar: ek işletme bilgileri ve cevaplanamayan sorular (eklemeli)
+  require("./kapali").migrate(db); // kapalı günler: tatil, bayram (eklemeli)
   require("./kasa").migrate(db); // müşteri kartı, kasa ödemeleri, personel prim yüzdesi (eklemeli)
   require("./bekleme").migrate(db); // bekleme listesi, tekrar gelme, .ics anahtarı, randevu bağlantısı kısa adı (eklemeli)
   require("./guzellik").migrate(db); // güzellik merkezi: cihaz / oda, bölge, paket, bilgilendirme, atış kaydı (eklemeli)
